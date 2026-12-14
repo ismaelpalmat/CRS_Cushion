@@ -2,7 +2,7 @@
 
 A Blender add-on that turns a pattern image into a cross-stitch cushion you can drop straight into a render.
 
-I build product scenes for a small shop, and I kept needing stitched cushions that read as real up close. Modelling every little cross by hand wasn't going to happen, so I wrote this instead. You load a picture where each pixel is a stitch, and it builds the cushion for you: the canvas, the wool crosses, the seam around the border, and a soft padded body.
+I build product scenes for a small shop, and I kept needing stitched cushions that read as real up close. Modelling every little cross by hand wasn't going to happen, so I wrote this instead. You load a picture in which each pixel is a stitch, and it builds the cushion for you: the canvas, the wool crosses, the seam around the border, and a soft padded body.
 
 It's a personal project and it's still growing. The panel is in English now, and I'm slowly making the whole thing more universal.
 
@@ -82,7 +82,7 @@ Repo: <https://github.com/ismaelpalmat/cr_stitch>
 
 Un add-on para Blender que convierte una imagen de patrón en un cojín bordado en punto cruz, listo para meter en un render.
 
-Trabajo en escenas de producto para una tienda y necesitaba cojines bordados que se vieran reales de cerca. Modelar cada cruce a mano no era una opción, así que escribí esto. Cargas una imagen donde cada píxel es una puntada y te arma el cojín: la tela, las cruces de lana, la costura del borde y un cuerpo blando con relleno.
+Trabajo en escenas de producto para una tienda y necesitaba cojines bordados que se vieran reales de cerca. Modelar cada cruce a mano no era una opción, así que escribí esto. Cargas una imagen en la que cada píxel es una puntada y te arma el cojín: la tela, las cruces de lana, la costura del borde y un cuerpo blando con relleno.
 
 Es un proyecto personal y todavía está creciendo. El panel ya está en inglés, y de a poco lo voy haciendo más universal.
 
@@ -120,7 +120,7 @@ El panel te va diciendo el tamaño de puntada, en cm y mm. Por debajo de 1,5 mm 
 
 ## Sobre el patrón
 
-Sirve cualquier imagen donde cada píxel sea una puntada. Los píxeles transparentes se saltan y los blancos se bordan. Si tu patrón tiene un fondo de color sólido, activa **Ignore background** y elige ese color.
+Sirve cualquier imagen en la que cada píxel sea una puntada. Los píxeles transparentes se saltan y los blancos se bordan. Si tu patrón tiene un fondo de color sólido, activa **Ignore background** y elige ese color.
 
 El panel también te sugiere la resolución ideal del patrón para el calibre que elegiste, que viene bien cuando preparas las imágenes fuera de Blender.
 
