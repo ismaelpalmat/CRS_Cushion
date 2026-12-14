@@ -1,16 +1,19 @@
 """Cojín punto cruz: add-on para Blender 5.3.
 
-Genera cojines bordados en punto cruz, a medida, con silueta acolchada armónica,
-puntadas uniformes hasta la costura, bordado realista en lana y física blanda.
+Genera cojines bordados en punto cruz, a medida, con malla física real,
+separación pura de islas de color, bordado realista en lana y física acolchada.
 """
 import math
 
+import bmesh
 import bpy
+import numpy as np
 from bpy.props import (
     BoolProperty,
     EnumProperty,
     FloatProperty,
     FloatVectorProperty,
+    IntProperty,
     PointerProperty,
 )
 from bpy.types import Image, Operator, Panel, PropertyGroup
@@ -19,16 +22,14 @@ from bpy_extras.io_utils import ImportHelper
 bl_info = {
     "name": "Cojín punto cruz",
     "author": "Ismael Palma",
-    "version": (1, 14, 0),
+    "version": (1, 20, 0),
     "blender": (5, 3, 0),
     "location": "Vista 3D > Barra lateral > Cojín",
     "description": "Genera cojines de punto cruz a medida con bordado realista en lana y física de tela",
     "category": "Add Mesh",
 }
 
-GRUPO_BASE = "Cojín base"
 GRUPO_BORDADO = "Cojín bordado"
-MOD_BASE = "Cojín Base"
 MOD_FISICA = "Física Tela"
 MOD_BORDADO = "Cojín Bordado"
 OBJETO = "Cojín punto cruz"
@@ -76,6 +77,159 @@ def _radio_lana(tipo_lana):
     if tipo_lana == 'GRUESA':
         return RADIO_LANA_GRUESA
     return RADIO_LANA_FINA
+
+
+def _limpiar_patron(imagen, max_colores=16):
+    """Extrae colores puros del núcleo de cada isla y elimina transiciones suavizadas en 2D."""
+    w, h = imagen.size[0], imagen.size[1]
+    if w < 5 or h < 5:
+        return imagen
+
+    if len(imagen.pixels) == 0:
+        imagen.reload()
+    if len(imagen.pixels) == 0:
+        return imagen
+
+    datos = np.array(imagen.pixels[:], dtype=np.float32).reshape((h, w, 4))
+    rgb = datos[:, :, :3].copy()
+    alpha = datos[:, :, 3]
+    opaco = alpha > 0.5
+    if not np.any(opaco):
+        return imagen
+
+    # 1. Detectar píxeles interiores uniformes (3x3 plano) para extraer solo los tonos puros de lana.
+    pad_rgb = np.pad(rgb, ((1, 1), (1, 1), (0, 0)), mode='edge')
+    pad_op = np.pad(opaco, 1, constant_values=False)
+    bloques_rgb = [pad_rgb[dy:dy + h, dx:dx + w] for dy in range(3) for dx in range(3)]
+    bloques_op = [pad_op[dy:dy + h, dx:dx + w] for dy in range(3) for dx in range(3)]
+    todo_opaco_3x3 = np.all(bloques_op, axis=0)
+    rango_3x3 = np.max(bloques_rgb, axis=0) - np.min(bloques_rgb, axis=0)
+    es_interior = todo_opaco_3x3 & (np.max(rango_3x3, axis=-1) < 0.045)
+
+    muestras = rgb[es_interior] if np.count_nonzero(es_interior) >= 8 else rgb[opaco]
+
+    # 2. Agrupamiento por moda de islas interiores (de mayor a menor área) sin inventar tonos intermedios.
+    cubetas_int = np.round(muestras * 44.0).astype(np.int32)
+    _, inv, conteos_cubeta = np.unique(cubetas_int, axis=0, return_inverse=True, return_counts=True)
+    orden = np.argsort(-conteos_cubeta)
+
+    centros = []
+    for idx_cubeta in orden:
+        color_cubeta = muestras[inv == idx_cubeta].mean(axis=0)
+        if not centros:
+            centros.append(color_cubeta)
+            continue
+        dists = np.sqrt(np.sum((np.array(centros) - color_cubeta) ** 2, axis=-1))
+        if np.min(dists) > 0.07 and len(centros) < max_colores:
+            centros.append(color_cubeta)
+
+    paleta = np.array(centros, dtype=np.float32)
+
+    # Ajustar cada color a la mediana exacta de los píxeles interiores de su isla.
+    d2_int = np.sum((muestras[:, None, :] - paleta[None, :, :]) ** 2, axis=-1)
+    etiq_int = np.argmin(d2_int, axis=-1)
+    for k in range(paleta.shape[0]):
+        grupo = muestras[etiq_int == k]
+        if grupo.shape[0] > 0:
+            paleta[k] = np.median(grupo, axis=0)
+
+    labels = np.full((h, w), -1, dtype=np.int32)
+    d2_todo = np.sum((rgb[opaco][:, None, :] - paleta[None, :, :]) ** 2, axis=-1)
+    labels[opaco] = np.argmin(d2_todo, axis=-1)
+
+    k_total = paleta.shape[0]
+    yy, xx = np.indices((h, w))
+
+    # 3. Eliminar franjas de transición de 1, 2 y 3 píxeles entre islas usando vecindad 5x5.
+    for _ in range(6):
+        pad5 = np.pad(labels, 2, constant_values=-1)
+        vecinos5 = np.stack([
+            pad5[dy:dy + h, dx:dx + w]
+            for dy in range(5)
+            for dx in range(5)
+            if not (dy == 2 and dx == 2)
+        ], axis=-1)
+
+        conteos5 = np.zeros((h, w, k_total), dtype=np.int16)
+        for k in range(k_total):
+            conteos5[:, :, k] = np.sum(vecinos5 == k, axis=-1)
+
+        lbl_seguro = np.maximum(labels, 0)
+        own5 = 1 + conteos5[yy, xx, lbl_seguro]
+
+        conteos_otros = conteos5.copy()
+        conteos_otros[opaco, lbl_seguro[opaco]] = -1
+        a = np.argmax(conteos_otros, axis=-1)
+        count_a = conteos_otros[yy, xx, a]
+
+        conteos_otros[yy, xx, a] = -1
+        b = np.argmax(conteos_otros, axis=-1)
+        count_b = conteos_otros[yy, xx, b]
+
+        es_cinta = opaco & (own5 <= 11) & (count_a >= 3) & (count_b >= 3)
+        col_c = paleta[lbl_seguro]
+        col_a = paleta[a]
+        col_b = paleta[b]
+        ab = col_b - col_a
+        len2 = np.sum(ab * ab, axis=-1)
+        t = np.sum((col_c - col_a) * ab, axis=-1) / np.maximum(len2, 1e-6)
+        proy = col_a + t[..., None] * ab
+        dist_recta = np.sqrt(np.sum((col_c - proy) ** 2, axis=-1))
+
+        es_mezcla = es_cinta & (len2 > 1e-4) & (t > 0.03) & (t < 0.97) & (dist_recta < 0.22)
+        gana_a = (count_a > count_b) | ((count_a == count_b) & (t < 0.5))
+        reemplazo = np.where(gana_a, a, b)
+
+        nuevos = np.where(es_mezcla, reemplazo, labels)
+        if np.array_equal(nuevos, labels):
+            break
+        labels = nuevos
+
+    # 4. Limpiar motas sueltas de 1 píxel en vecindad 3x3.
+    for _ in range(2):
+        pad3 = np.pad(labels, 1, constant_values=-1)
+        vecinos3 = np.stack([
+            pad3[:-2, :-2], pad3[:-2, 1:-1], pad3[:-2, 2:],
+            pad3[1:-1, :-2],                  pad3[1:-1, 2:],
+            pad3[2:, :-2],  pad3[2:, 1:-1],  pad3[2:, 2:],
+        ], axis=-1)
+        conteos3 = np.zeros((h, w, k_total), dtype=np.int16)
+        for k in range(k_total):
+            conteos3[:, :, k] = np.sum(vecinos3 == k, axis=-1)
+        lbl_seguro = np.maximum(labels, 0)
+        own3 = 1 + conteos3[yy, xx, lbl_seguro]
+        conteos3[opaco, lbl_seguro[opaco]] = -1
+        a3 = np.argmax(conteos3, axis=-1)
+        count_a3 = conteos3[yy, xx, a3]
+        es_mota = opaco & (own3 == 1) & (count_a3 >= 5)
+        if not np.any(es_mota):
+            break
+        labels = np.where(es_mota, a3, labels)
+
+    rgb[opaco] = paleta[labels[opaco]]
+
+    nombre_limpio = f"{imagen.name} [limpio]"
+    limpia = bpy.data.images.get(nombre_limpio)
+    if limpia is None or limpia.size[0] != w or limpia.size[1] != h:
+        if limpia is not None:
+            bpy.data.images.remove(limpia)
+        limpia = bpy.data.images.new(nombre_limpio, width=w, height=h, alpha=True)
+    limpia.colorspace_settings.name = imagen.colorspace_settings.name
+
+    salida = np.concatenate([rgb, alpha[:, :, None]], axis=-1)
+    limpia.pixels.foreach_set(salida.ravel())
+    limpia.update()
+    limpia.pack()
+    return limpia
+
+
+def _patron_activo(ajustes):
+    imagen = ajustes.imagen
+    if imagen is None:
+        return None
+    if ajustes.limpiar_bordes:
+        return _limpiar_patron(imagen, ajustes.max_colores)
+    return imagen
 
 
 def _valor(sockets, nombre):
@@ -373,167 +527,135 @@ def _crear_entradas(ng, entradas):
             s.subtype = subtipo
 
 
-def _superficie_cojin(ng, malla, tx, ty, semi_ancho, semi_alto, flecha_z, grosor_total):
-    """Deforma una cara del cojín con longitud de arco constante para que ninguna fila se estire."""
-    mitad_total = _m(ng, 'MULTIPLY', grosor_total, 0.5)
-    ratio_x = _m(ng, 'DIVIDE', mitad_total, semi_ancho)
-    ratio_y = _m(ng, 'DIVIDE', mitad_total, semi_alto)
+def _punto_superficie_cojin(tx, ty, semi_ancho, semi_alto, flecha_z, grosor_total):
+    """Calcula un punto 3D (de pie mirando hacia -Y) sobre la superficie acolchada del cojín."""
+    mitad_total = 0.5 * grosor_total
+    ratio_x = mitad_total / semi_ancho
+    ratio_y = mitad_total / semi_alto
 
-    # Inversión de longitud de arco de la curva coseno P(u) = cos(pi/2 * u) * (1 + 0.35 * sin^2(pi/2 * u)):
-    # evita que las filas próximas a la costura se estiren verticalmente al curvarse hacia Z = 0.
-    abs_flecha = _m(ng, 'ABSOLUTE', flecha_z)
-    pendiente_borde = _m(ng, 'MULTIPLY', abs_flecha, 2.12)
+    abs_flecha = abs(flecha_z)
+    pendiente_borde = abs_flecha * 2.12
 
     def beta_eje(semi_dim):
-        long_borde = _m(ng, 'SQRT', _m(ng, 'ADD', _m(ng, 'MULTIPLY', semi_dim, semi_dim), _m(ng, 'MULTIPLY', pendiente_borde, pendiente_borde)))
-        beta = _m(ng, 'DIVIDE', _m(ng, 'SUBTRACT', long_borde, semi_dim), _m(ng, 'ADD', long_borde, semi_dim))
-        return _m(ng, 'MINIMUM', beta, 0.28)
+        long_borde = math.hypot(semi_dim, pendiente_borde)
+        return min((long_borde - semi_dim) / (long_borde + semi_dim), 0.28)
 
     bx = beta_eje(semi_ancho)
     by = beta_eje(semi_alto)
 
     def arco_uniforme(t, beta):
-        b2 = _m(ng, 'MULTIPLY', beta, beta)
-        termino1 = _m(ng, 'MULTIPLY', _m(ng, 'DIVIDE', beta, math.pi), _m(ng, 'SINE', _m(ng, 'MULTIPLY', t, math.pi)))
-        termino2 = _m(ng, 'MULTIPLY', _m(ng, 'DIVIDE', b2, 2.0 * math.pi), _m(ng, 'SINE', _m(ng, 'MULTIPLY', t, 2.0 * math.pi)))
-        return _m(ng, 'ADD', _m(ng, 'ADD', t, termino1), termino2)
+        return (
+            t
+            + (beta / math.pi) * math.sin(t * math.pi)
+            + ((beta * beta) / (2.0 * math.pi)) * math.sin(t * 2.0 * math.pi)
+        )
 
     ux = arco_uniforme(tx, bx)
     uy = arco_uniforme(ty, by)
 
-    # Silueta XY de cojín cosido: cintura cóncava sutil en los lados y esquinas definidas.
-    tx2 = _m(ng, 'MULTIPLY', tx, tx)
-    ty2 = _m(ng, 'MULTIPLY', ty, ty)
-    inferior = _m(ng, 'MAXIMUM', _m(ng, 'MULTIPLY', ty, -1.0), 0.0)
+    tx2 = tx * tx
+    ty2 = ty * ty
+    inferior = max(-ty, 0.0)
 
-    pull_x = _m(ng, 'MINIMUM', _m(ng, 'MULTIPLY', ratio_x, 0.10), 0.048)
-    pull_y = _m(ng, 'MINIMUM', _m(ng, 'MULTIPLY', ratio_y, 0.10), 0.048)
-    cintura_x = _m(ng, 'SUBTRACT', 1.0, _m(ng, 'MULTIPLY', pull_x, _m(ng, 'SUBTRACT', 1.0, ty2)))
-    cintura_y = _m(ng, 'SUBTRACT', 1.0, _m(ng, 'MULTIPLY', pull_y, _m(ng, 'SUBTRACT', 1.0, tx2)))
+    pull_x = min(ratio_x * 0.10, 0.048)
+    pull_y = min(ratio_y * 0.10, 0.048)
+    cintura_x = 1.0 - pull_x * (1.0 - ty2)
+    cintura_y = 1.0 - pull_y * (1.0 - tx2)
 
-    esquina = _m(ng, 'POWER', _m(ng, 'MULTIPLY', _m(ng, 'ABSOLUTE', tx), _m(ng, 'ABSOLUTE', ty)), 6.0)
-    redondeo = _m(ng, 'MINIMUM', _m(ng, 'MULTIPLY', _m(ng, 'ADD', ratio_x, ratio_y), 0.04), 0.036)
-    recogido_inf = _m(ng, 'MULTIPLY', 0.015, _m(ng, 'MULTIPLY', inferior, _m(ng, 'POWER', tx2, 2.0)))
-    factor_esquina = _m(ng, 'SUBTRACT', 1.0, _m(ng, 'ADD', _m(ng, 'MULTIPLY', redondeo, esquina), recogido_inf))
+    esquina = (abs(tx) * abs(ty)) ** 6.0
+    redondeo = min((ratio_x + ratio_y) * 0.04, 0.036)
+    recogido_inf = 0.015 * inferior * (tx2 * tx2)
+    factor_esquina = 1.0 - (redondeo * esquina + recogido_inf)
 
-    x_final = _m(ng, 'MULTIPLY', _m(ng, 'MULTIPLY', ux, semi_ancho), _m(ng, 'MULTIPLY', cintura_x, factor_esquina))
-    y_final = _m(ng, 'MULTIPLY', _m(ng, 'MULTIPLY', uy, semi_alto), _m(ng, 'MULTIPLY', cintura_y, factor_esquina))
+    x_final = ux * semi_ancho * cintura_x * factor_esquina
+    y_final = uy * semi_alto * cintura_y * factor_esquina
 
-    # Perfil coseno acolchado: lleva el volumen hacia los hombros y aterriza suavemente en Z = 0.
     def perfil_coseno(u):
-        ang = _m(ng, 'MULTIPLY', u, math.pi * 0.5)
-        c = _m(ng, 'COSINE', ang)
-        s = _m(ng, 'SINE', ang)
-        s2 = _m(ng, 'MULTIPLY', s, s)
-        return _m(ng, 'MULTIPLY', c, _m(ng, 'MULTIPLY_ADD', s2, 0.35, 1.0))
+        ang = u * math.pi * 0.5
+        s = math.sin(ang)
+        return math.cos(ang) * (1.0 + 0.35 * s * s)
 
-    env_borde = _m(ng, 'MULTIPLY', perfil_coseno(ux), perfil_coseno(uy))
-    r2 = _m(ng, 'ADD', _m(ng, 'MULTIPLY', ux, ux), _m(ng, 'MULTIPLY', uy, uy))
-    domo_suave = _m(
-        ng,
-        'DIVIDE',
-        _m(ng, 'ADD', 1.0, _m(ng, 'DIVIDE', 0.10, _m(ng, 'MULTIPLY_ADD', r2, 1.5, 1.0))),
-        1.10,
-    )
-    gravedad_z = _m(ng, 'DIVIDE', _m(ng, 'MULTIPLY_ADD', uy, -0.05, 1.0), 1.05)
-    panza = _m(ng, 'MULTIPLY', _m(ng, 'MULTIPLY', env_borde, domo_suave), gravedad_z)
+    env_borde = perfil_coseno(ux) * perfil_coseno(uy)
+    r2 = ux * ux + uy * uy
+    domo_suave = (1.0 + 0.10 / (1.0 + 1.5 * r2)) / 1.10
+    gravedad_z = (1.0 - 0.05 * uy) / 1.05
+    z_final = flecha_z * env_borde * domo_suave * gravedad_z
 
-    pos = ng.nodes.new("ShaderNodeCombineXYZ")
-    ng.links.new(x_final, pos.inputs["X"])
-    ng.links.new(y_final, pos.inputs["Y"])
-    ng.links.new(_m(ng, 'MULTIPLY', flecha_z, panza), pos.inputs["Z"])
-
-    setp = ng.nodes.new("GeometryNodeSetPosition")
-    ng.links.new(malla, setp.inputs["Geometry"])
-    ng.links.new(pos.outputs[0], setp.inputs["Position"])
-    return setp.outputs[0]
+    # Orientado de pie mirando hacia -Y (rotación +90° en X: (x, y, z) -> (x, -z, y)).
+    return (x_final, -z_final, y_final)
 
 
-def obtener_grupo_base():
-    """Modificador 1: funda cerrada (frente + dorso soldados) lista para simular física Cloth."""
-    if GRUPO_BASE in bpy.data.node_groups:
-        return bpy.data.node_groups[GRUPO_BASE]
-    ng = bpy.data.node_groups.new(GRUPO_BASE, "GeometryNodeTree")
-    ng.interface.new_socket(name="Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
-    _crear_entradas(ng, [
-        ("Ancho", "NodeSocketFloat", 0.40, 0.05, 'DISTANCE'),
-        ("Alto", "NodeSocketFloat", 0.40, 0.05, 'DISTANCE'),
-        ("Grosor", "NodeSocketFloat", 0.18, 0.02, 'DISTANCE'),
-        ("Puntadas ancho", "NodeSocketInt", 200, 1, None),
-        ("Puntadas alto", "NodeSocketInt", 200, 1, None),
-        ("Color esterilla", "NodeSocketColor", ESTERILLA, None, None),
-        ("Color funda", "NodeSocketColor", HUESO, None, None),
-        ("Frente abultado", "NodeSocketBool", True, None, None),
-    ])
-
-    n, l = ng.nodes, ng.links
-    e = n.new("NodeGroupInput").outputs
-    salida = n.new("NodeGroupOutput")
+def _construir_malla_cojin(malla, ajustes, w, h):
+    """Construye la malla real cerrada del cojín (1 celda por píxel) lista para simular Cloth."""
     mats = obtener_materiales()
-    ancho, alto, grosor = e["Ancho"], e["Alto"], e["Grosor"]
-    W, H = e["Puntadas ancho"], e["Puntadas alto"]
+    malla.materials.clear()
+    malla.materials.append(mats["esterilla"])
+    malla.materials.append(mats["funda"])
 
-    grid = n.new("GeometryNodeMeshGrid")
-    l.new(W, grid.inputs["Size X"])
-    l.new(H, grid.inputs["Size Y"])
-    l.new(_m(ng, 'ADD', W, 1.0), grid.inputs["Vertices X"])
-    l.new(_m(ng, 'ADD', H, 1.0), grid.inputs["Vertices Y"])
+    ancho_m = ajustes.ancho / 100.0
+    alto_m = ajustes.alto / 100.0
+    grosor_m = ajustes.grosor / 100.0
+    semi_ancho = 0.5 * ancho_m
+    semi_alto = 0.5 * alto_m
+    flecha_frente = 0.5 * grosor_m if ajustes.frente_abultado else 0.0
+    flecha_dorso = -(grosor_m - flecha_frente)
 
-    sep = n.new("ShaderNodeSeparateXYZ")
-    l.new(n.new("GeometryNodeInputPosition").outputs[0], sep.inputs[0])
-    x, y = sep.outputs["X"], sep.outputs["Y"]
-    uv = n.new("ShaderNodeCombineXYZ")
-    l.new(_m(ng, 'ADD', x, _m(ng, 'MULTIPLY', W, 0.5)), uv.inputs["X"])
-    l.new(_m(ng, 'ADD', y, _m(ng, 'MULTIPLY', H, 0.5)), uv.inputs["Y"])
-    malla = _atributo(ng, grid.outputs["Mesh"], 'POINT', 'FLOAT_VECTOR', ATTR_UV, uv.outputs[0])
+    bm = bmesh.new()
+    uv_layer = bm.verts.layers.float_vector.new(ATTR_UV)
+    frente_layer = bm.faces.layers.float.new(ATTR_FRENTE)
+    tela_layer = bm.faces.layers.float_color.new(ATTR_TELA)
 
-    semi_ancho = _m(ng, 'MULTIPLY', ancho, 0.5)
-    semi_alto = _m(ng, 'MULTIPLY', alto, 0.5)
-    tx = _m(ng, 'DIVIDE', x, _m(ng, 'MULTIPLY', W, 0.5))
-    ty = _m(ng, 'DIVIDE', y, _m(ng, 'MULTIPLY', H, 0.5))
+    verts_frente = [[None] * (w + 1) for _ in range(h + 1)]
+    verts_dorso = [[None] * (w + 1) for _ in range(h + 1)]
 
-    # Frente (ATTR_FRENTE = 1.0).
-    mitad = _m(ng, 'MULTIPLY', grosor, 0.5)
-    grosor_frente = _interruptor(ng, e["Frente abultado"], 0.0, mitad)
-    frente_geo = _superficie_cojin(ng, malla, tx, ty, semi_ancho, semi_alto, grosor_frente, grosor)
-    frente = _atributo(ng, frente_geo, 'FACE', 'FLOAT', ATTR_FRENTE, 1.0)
-    frente = _atributo(ng, frente, 'FACE', 'FLOAT_COLOR', ATTR_TELA, e["Color esterilla"])
-    frente = _set_material(ng, frente, mats["esterilla"])
+    for iy in range(h + 1):
+        ty = -1.0 + 2.0 * (iy / h)
+        for ix in range(w + 1):
+            tx = -1.0 + 2.0 * (ix / w)
+            es_borde = ix == 0 or ix == w or iy == 0 or iy == h
 
-    # Dorso (ATTR_FRENTE = 0.0).
-    grosor_dorso = _m(ng, 'SUBTRACT', grosor, grosor_frente)
-    dorso_geo = _superficie_cojin(ng, malla, tx, ty, semi_ancho, semi_alto, _m(ng, 'MULTIPLY', grosor_dorso, -1.0), grosor)
-    girar_caras = n.new("GeometryNodeFlipFaces")
-    l.new(dorso_geo, girar_caras.inputs["Mesh"])
-    dorso = _atributo(ng, girar_caras.outputs[0], 'FACE', 'FLOAT', ATTR_FRENTE, 0.0)
-    dorso = _atributo(ng, dorso, 'FACE', 'FLOAT_COLOR', ATTR_TELA, e["Color funda"])
-    dorso = _set_material(ng, dorso, mats["funda"])
+            vf = bm.verts.new(_punto_superficie_cojin(tx, ty, semi_ancho, semi_alto, flecha_frente, grosor_m))
+            vf[uv_layer] = (float(ix), float(iy), 0.0)
+            verts_frente[iy][ix] = vf
 
-    # Unión cerrada de frente y dorso, orientada de pie mirando hacia -Y.
-    union = n.new("GeometryNodeJoinGeometry")
-    l.new(frente, union.inputs[0])
-    l.new(dorso, union.inputs[0])
-    soldar = n.new("GeometryNodeMergeByDistance")
-    soldar.inputs["Distance"].default_value = 0.0001
-    l.new(union.outputs[0], soldar.inputs["Geometry"])
-    suave = n.new("GeometryNodeSetShadeSmooth")
-    suave.domain = 'FACE'
-    suave.inputs["Shade Smooth"].default_value = True
-    l.new(soldar.outputs[0], suave.inputs["Mesh"])
-    angulo = n.new("GeometryNodeInputMeshEdgeAngle")
-    menor = _cmp(ng, 'LESS_THAN', angulo.outputs["Unsigned Angle"], 1.0)
-    aristas = n.new("GeometryNodeSetShadeSmooth")
-    aristas.domain = 'EDGE'
-    l.new(suave.outputs[0], aristas.inputs["Mesh"])
-    l.new(menor, aristas.inputs["Shade Smooth"])
+            if es_borde:
+                verts_dorso[iy][ix] = vf
+            else:
+                vd = bm.verts.new(_punto_superficie_cojin(tx, ty, semi_ancho, semi_alto, flecha_dorso, grosor_m))
+                vd[uv_layer] = (float(ix), float(iy), 0.0)
+                verts_dorso[iy][ix] = vd
 
-    euler = n.new("FunctionNodeEulerToRotation")
-    euler.inputs["Euler"].default_value = (math.pi / 2, 0.0, 0.0)
-    girar = n.new("GeometryNodeTransform")
-    l.new(aristas.outputs[0], girar.inputs["Geometry"])
-    l.new(euler.outputs[0], girar.inputs["Rotation"])
-    l.new(girar.outputs[0], salida.inputs[0])
-    return ng
+    color_est = tuple(ajustes.color_esterilla)
+    color_fun = tuple(ajustes.color_funda)
+
+    for iy in range(h):
+        for ix in range(w):
+            ff = bm.faces.new((
+                verts_frente[iy][ix],
+                verts_frente[iy][ix + 1],
+                verts_frente[iy + 1][ix + 1],
+                verts_frente[iy + 1][ix],
+            ))
+            ff.smooth = True
+            ff.material_index = 0
+            ff[frente_layer] = 1.0
+            ff[tela_layer] = color_est
+
+            fd = bm.faces.new((
+                verts_dorso[iy][ix],
+                verts_dorso[iy + 1][ix],
+                verts_dorso[iy + 1][ix + 1],
+                verts_dorso[iy][ix + 1],
+            ))
+            fd.smooth = True
+            fd.material_index = 1
+            fd[frente_layer] = 0.0
+            fd[tela_layer] = color_fun
+
+    bm.normal_update()
+    bm.to_mesh(malla)
+    bm.free()
+    malla.update()
 
 
 def _pos_esquina_cara(arbol, orden_esquina):
@@ -551,7 +673,7 @@ def _pos_esquina_cara(arbol, orden_esquina):
 
 
 def obtener_grupo_bordado():
-    """Modificador 3: lee la malla deformada por Cloth, instancia puntadas y crea la costura."""
+    """Modificador 2: lee la malla deformada por Cloth, instancia puntadas 1:1 y crea la costura."""
     if GRUPO_BORDADO in bpy.data.node_groups:
         return bpy.data.node_groups[GRUPO_BORDADO]
     ng = bpy.data.node_groups.new(GRUPO_BORDADO, "GeometryNodeTree")
@@ -650,7 +772,6 @@ def obtener_grupo_bordado():
     l.new(alinear_x.outputs[0], rotar.inputs["Rotation"])
     l.new(eje.outputs[0], rotar.inputs["Rotate By"])
 
-    # La fila exterior (perímetro) se recoge levemente (0.86x) para no sobresalir de la costura.
     es_perimetro = _bool(ng, 'OR', _cmp(ng, 'LESS_THAN', u, 1.0), _cmp(ng, 'GREATER_THAN', u, _m(ng, 'SUBTRACT', W, 1.0)))
     es_perimetro = _bool(ng, 'OR', es_perimetro, _cmp(ng, 'LESS_THAN', v, 1.0))
     es_perimetro = _bool(ng, 'OR', es_perimetro, _cmp(ng, 'GREATER_THAN', v, _m(ng, 'SUBTRACT', H, 1.0)))
@@ -731,33 +852,33 @@ def _set_si_existe(obj, attr, val):
         setattr(obj, attr, val)
 
 
-def _configurar_cloth(mod_cloth, activo, mullido_pct=75.0, num_puntadas=40000):
+def _configurar_cloth(mod_cloth, activo, mullido_pct=50.0, num_vertices=40000):
     t = max(0.0, min(1.0, mullido_pct / 100.0))
-    vertices_aprox = max(1, 2 * num_puntadas)
-    masa_vertice = min(0.001, max(0.00006, 12.4 / vertices_aprox))
+    # Peso total constante (~550 g) sin importar la densidad de puntadas, con baja resistencia del aire para caer rápido.
+    masa_vertice = min(0.002, max(0.00002, 0.55 / max(1, num_vertices)))
 
     s = mod_cloth.settings
     _set_si_existe(s, "quality", 6)
     _set_si_existe(s, "mass", masa_vertice)
-    _set_si_existe(s, "tension_stiffness", 35.0 - 15.0 * t)
-    _set_si_existe(s, "compression_stiffness", 25.0 - 13.0 * t)
-    _set_si_existe(s, "shear_stiffness", 16.0 - 11.0 * t)
-    _set_si_existe(s, "bending_stiffness", 1.2 - 1.05 * t)
-    _set_si_existe(s, "bending_damping", 0.8)
+    _set_si_existe(s, "air_damping", 0.08)
+    _set_si_existe(s, "tension_stiffness", 45.0 - 15.0 * t)
+    _set_si_existe(s, "compression_stiffness", 45.0 - 15.0 * t)
+    _set_si_existe(s, "shear_stiffness", 25.0 - 10.0 * t)
+    _set_si_existe(s, "bending_stiffness", 8.0 - 6.5 * t)
+    _set_si_existe(s, "bending_damping", 1.5)
 
-    _set_si_existe(s, "use_internal_springs", True)
-    _set_si_existe(s, "internal_tension_stiffness", 1.2 - 0.5 * t)
-    _set_si_existe(s, "internal_compression_stiffness", 0.8 - 0.6 * t)
+    _set_si_existe(s, "use_internal_springs", False)
 
     _set_si_existe(s, "use_pressure", True)
-    _set_si_existe(s, "uniform_pressure_force", 0.55 + 0.35 * t)
-    _set_si_existe(s, "use_pressure_volume", True)
+    _set_si_existe(s, "uniform_pressure_force", 3.6 - 1.2 * t)
+    _set_si_existe(s, "use_pressure_volume", False)
     _set_si_existe(s, "pressure_factor", 1.0)
 
     c = mod_cloth.collision_settings
+    _set_si_existe(c, "use_collision", True)
     _set_si_existe(c, "use_self_collision", False)
-    _set_si_existe(c, "distance_min", 0.004)
-    _set_si_existe(c, "friction", 12.0)
+    _set_si_existe(c, "distance_min", 0.003)
+    _set_si_existe(c, "friction", 20.0)
 
     mod_cloth.show_viewport = activo
     mod_cloth.show_render = activo
@@ -777,39 +898,27 @@ def crear_cojin(context):
     if imagen.packed_file is None:
         imagen.pack()
 
-    grupo_base = obtener_grupo_base()
+    patron = _patron_activo(ajustes)
     grupo_bordado = obtener_grupo_bordado()
 
-    ob = bpy.data.objects.new(OBJETO, bpy.data.meshes.new(OBJETO))
+    malla = bpy.data.meshes.new(OBJETO)
+    _construir_malla_cojin(malla, ajustes, imagen.size[0], imagen.size[1])
+
+    ob = bpy.data.objects.new(OBJETO, malla)
     ob.location = context.scene.cursor.location
     context.scene.collection.objects.link(ob)
 
-    # 1. Geometría base cerrada
-    mod_base = ob.modifiers.new(MOD_BASE, 'NODES')
-    mod_base.node_group = grupo_base
-    _fijar_entradas(mod_base, grupo_base, {
-        "Ancho": ajustes.ancho / 100.0,
-        "Alto": ajustes.alto / 100.0,
-        "Grosor": ajustes.grosor / 100.0,
-        "Puntadas ancho": imagen.size[0],
-        "Puntadas alto": imagen.size[1],
-        "Color esterilla": ajustes.color_esterilla,
-        "Color funda": ajustes.color_funda,
-        "Frente abultado": ajustes.frente_abultado,
-    })
-
-    # 2. Física de tela blanda con pliegues y relleno compresible
-    num_puntadas = imagen.size[0] * imagen.size[1]
+    # 1. Física Cloth directamente sobre la malla real del cojín
     mod_fisica = ob.modifiers.new(MOD_FISICA, 'CLOTH')
-    _configurar_cloth(mod_fisica, ajustes.usar_fisica, ajustes.mullido, num_puntadas)
+    _configurar_cloth(mod_fisica, ajustes.usar_fisica, ajustes.mullido, len(malla.vertices))
 
-    # 3. Bordado instanciado + costura sobre la malla deformada
+    # 2. Bordado instanciado 1:1 sobre la malla deformada por Cloth
     mod_bordado = ob.modifiers.new(MOD_BORDADO, 'NODES')
     mod_bordado.node_group = grupo_bordado
     _fijar_entradas(mod_bordado, grupo_bordado, {
         "Puntadas ancho": imagen.size[0],
         "Puntadas alto": imagen.size[1],
-        "Patrón": imagen,
+        "Patrón": patron,
         "Ignorar fondo": ajustes.ignorar_fondo,
         "Color de fondo": ajustes.color_fondo,
         "Grosor costura": ajustes.grosor_costura / 1000.0,
@@ -825,12 +934,29 @@ def crear_cojin(context):
     return ob
 
 
+def _actualizar_malla_base(self, context):
+    ob = context.active_object
+    if ob is not None and MOD_FISICA in ob.modifiers and isinstance(ob.data, bpy.types.Mesh):
+        img = self.imagen
+        if img is not None and img.size[0] > 0 and img.size[1] > 0:
+            _construir_malla_cojin(ob.data, self, img.size[0], img.size[1])
+            _configurar_cloth(ob.modifiers[MOD_FISICA], self.usar_fisica, self.mullido, len(ob.data.vertices))
+            if MOD_BORDADO in ob.modifiers:
+                mod_b = ob.modifiers[MOD_BORDADO]
+                if mod_b.node_group is not None:
+                    _fijar_entradas(mod_b, mod_b.node_group, {
+                        "Puntadas ancho": img.size[0],
+                        "Puntadas alto": img.size[1],
+                        "Patrón": _patron_activo(self),
+                    })
+            ob.update_tag()
+
+
 def _actualizar_fisica(self, context):
     ob = context.active_object
     if ob is not None and MOD_FISICA in ob.modifiers:
-        img = self.imagen
-        num_puntadas = (img.size[0] * img.size[1]) if (img and img.size[0] > 0) else 40000
-        _configurar_cloth(ob.modifiers[MOD_FISICA], self.usar_fisica, self.mullido, num_puntadas)
+        num_verts = len(ob.data.vertices) if isinstance(ob.data, bpy.types.Mesh) else 40000
+        _configurar_cloth(ob.modifiers[MOD_FISICA], self.usar_fisica, self.mullido, num_verts)
 
 
 def _actualizar_tipo_lana(self, context):
@@ -849,10 +975,19 @@ def _actualizar_costura(self, context):
             _fijar_entradas(mod, mod.node_group, {"Grosor costura": self.grosor_costura / 1000.0})
 
 
+def _actualizar_patron(self, context):
+    ob = context.active_object
+    if ob is not None and MOD_BORDADO in ob.modifiers:
+        mod = ob.modifiers[MOD_BORDADO]
+        if mod.node_group is not None and self.imagen is not None:
+            _fijar_entradas(mod, mod.node_group, {"Patrón": _patron_activo(self)})
+            ob.update_tag()
+
+
 class CojinAjustes(PropertyGroup):
-    ancho: FloatProperty(name="Ancho (cm)", default=40.0, min=5.0, max=300.0)
-    alto: FloatProperty(name="Alto (cm)", default=40.0, min=5.0, max=300.0)
-    grosor: FloatProperty(name="Grosor (cm)", default=18.0, min=2.0, max=60.0)
+    ancho: FloatProperty(name="Ancho (cm)", default=40.0, min=5.0, max=300.0, update=_actualizar_malla_base)
+    alto: FloatProperty(name="Alto (cm)", default=40.0, min=5.0, max=300.0, update=_actualizar_malla_base)
+    grosor: FloatProperty(name="Grosor (cm)", default=18.0, min=2.0, max=60.0, update=_actualizar_malla_base)
     grosor_costura: FloatProperty(
         name="Costura borde (mm)",
         default=0.0,
@@ -872,12 +1007,30 @@ class CojinAjustes(PropertyGroup):
         default='EXTRA_FINA',
         update=_actualizar_tipo_lana,
     )
-    imagen: PointerProperty(name="Patrón", type=Image)
-    color_esterilla: FloatVectorProperty(name="Color esterilla", subtype='COLOR', size=4, min=0.0, max=1.0, default=ESTERILLA)
-    color_funda: FloatVectorProperty(name="Color funda", subtype='COLOR', size=4, min=0.0, max=1.0, default=HUESO)
+    imagen: PointerProperty(name="Patrón", type=Image, update=_actualizar_malla_base)
+    limpiar_bordes: BoolProperty(
+        name="Sin mezcla entre colores",
+        default=True,
+        update=_actualizar_patron,
+        description="Elimina las franjas intermedias de borde para que cada isla de color quede pura",
+    )
+    max_colores: IntProperty(
+        name="Colores de hilo",
+        default=16,
+        min=2,
+        max=64,
+        update=_actualizar_patron,
+        description="Cantidad máxima de tonos puros de lana al limpiar los bordes",
+    )
+    color_esterilla: FloatVectorProperty(
+        name="Color esterilla", subtype='COLOR', size=4, min=0.0, max=1.0, default=ESTERILLA, update=_actualizar_malla_base
+    )
+    color_funda: FloatVectorProperty(
+        name="Color funda", subtype='COLOR', size=4, min=0.0, max=1.0, default=HUESO, update=_actualizar_malla_base
+    )
     ignorar_fondo: BoolProperty(name="Ignorar fondo", default=False)
     color_fondo: FloatVectorProperty(name="Color de fondo", subtype='COLOR', size=4, min=0.0, max=1.0, default=(1.0, 1.0, 1.0, 1.0))
-    frente_abultado: BoolProperty(name="Frente abultado", default=True)
+    frente_abultado: BoolProperty(name="Frente abultado", default=True, update=_actualizar_malla_base)
     usar_fisica: BoolProperty(
         name="Simular física (Cloth)",
         default=True,
@@ -886,12 +1039,12 @@ class CojinAjustes(PropertyGroup):
     )
     mullido: FloatProperty(
         name="Mullido",
-        default=75.0,
+        default=50.0,
         min=0.0,
         max=100.0,
         subtype='PERCENTAGE',
         update=_actualizar_fisica,
-        description="Qué tan blando es el relleno (más alto = más dobleces y esquinas recogidas)",
+        description="Qué tan blando es el relleno (más alto = más caída y pliegues)",
     )
 
 
@@ -922,8 +1075,6 @@ class COJIN_OT_congelar_pose(Operator):
 
     def execute(self, context):
         ob = context.active_object
-        if MOD_BASE in ob.modifiers:
-            bpy.ops.object.modifier_apply(modifier=MOD_BASE)
         if MOD_FISICA in ob.modifiers:
             bpy.ops.object.modifier_apply(modifier=MOD_FISICA)
         self.report({'INFO'}, "Pose congelada: la física se aplicó y el bordado sigue activo")
@@ -943,7 +1094,9 @@ class COJIN_OT_cargar_patron(Operator, ImportHelper):
     )
 
     def execute(self, context):
-        imagen = bpy.data.images.load(self.filepath)
+        imagen = bpy.data.images.load(self.filepath, check_existing=True)
+        if imagen.packed_file is None:
+            imagen.pack()
         context.scene.cojin_punto_cruz.imagen = imagen
         self.report({'INFO'}, f"Patrón cargado: {imagen.name} ({imagen.size[0]} × {imagen.size[1]})")
         return {'FINISHED'}
@@ -972,6 +1125,10 @@ class COJIN_PT_panel(Panel):
         fila = self.layout.row(align=True)
         fila.operator("cojin.cargar_patron", icon='FILEBROWSER')
         fila.label(text=ajustes.imagen.name if ajustes.imagen else "Sin patrón")
+
+        self.layout.prop(ajustes, "limpiar_bordes")
+        if ajustes.limpiar_bordes:
+            self.layout.prop(ajustes, "max_colores")
 
         self.layout.prop(ajustes, "color_esterilla")
         self.layout.prop(ajustes, "color_funda")
