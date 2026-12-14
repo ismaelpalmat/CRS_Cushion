@@ -101,11 +101,13 @@ def check():
     ob = bpy.context.view_layer.objects.active
     assert ob is not None and ob.name == cp.OBJECT_NAME, ob
 
-    # Modifier stack: physics (Cloth) -> embroidery (GN). The base is a real mesh.
-    assert [m.name for m in ob.modifiers] == [cp.MOD_PHYSICS, cp.MOD_EMBROIDERY], \
+    # Detail mesh: proxy deform (Surface Deform) -> embroidery (GN); the proxy holds the Cloth.
+    assert [m.name for m in ob.modifiers] == [cp.MOD_DEFORM, cp.MOD_EMBROIDERY], \
         [(m.name, m.type) for m in ob.modifiers]
-    assert [m.type for m in ob.modifiers] == ['CLOTH', 'NODES'], \
+    assert [m.type for m in ob.modifiers] == ['SURFACE_DEFORM', 'NODES'], \
         [(m.name, m.type) for m in ob.modifiers]
+    _, proxy = cp._resolve_cushion_and_proxy(ob)
+    assert proxy is not None and cp.MOD_PHYSICS in proxy.modifiers, proxy
 
     # Materials: body with canvas and backing; thread exists for the instances.
     used = {m.name for m in bpy.data.materials
