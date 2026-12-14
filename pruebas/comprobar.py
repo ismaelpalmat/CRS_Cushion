@@ -1,4 +1,4 @@
-"""Comprobación automática del add-on Cojín punto cruz (arquitectura base + física + bordado).
+"""Comprobación automática del add-on Cojín punto cruz (malla base + física + bordado).
 
 Ejecutar:
   blender -b --factory-startup --python-exit-code 1 --python pruebas/comprobar.py
@@ -101,10 +101,10 @@ def comprobar():
     ob = bpy.context.view_layer.objects.active
     assert ob is not None and ob.name == cp.OBJETO, ob
 
-    # Pila de tres modificadores: base (GN) -> física (Cloth) -> bordado (GN).
-    assert [m.name for m in ob.modifiers] == [cp.MOD_BASE, cp.MOD_FISICA, cp.MOD_BORDADO], \
+    # Pila de dos modificadores: física (Cloth) -> bordado (GN). La base ya es malla real.
+    assert [m.name for m in ob.modifiers] == [cp.MOD_FISICA, cp.MOD_BORDADO], \
         [(m.name, m.type) for m in ob.modifiers]
-    assert [m.type for m in ob.modifiers] == ['NODES', 'CLOTH', 'NODES'], \
+    assert [m.type for m in ob.modifiers] == ['CLOTH', 'NODES'], \
         [(m.name, m.type) for m in ob.modifiers]
 
     # Materiales: cuerpo con esterilla y funda; el hilo existe para las instancias.
