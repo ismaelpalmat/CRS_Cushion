@@ -1,10 +1,10 @@
-"""Comprobación automática del add-on Cojín punto cruz (malla base + física + bordado).
+"""Automatic check for the Cross-Stitch Cushion add-on (real mesh + physics + embroidery).
 
-Ejecutar:
+Run:
   blender -b --factory-startup --python-exit-code 1 --python pruebas/comprobar.py
 
-Comprueba la creación (sin simular la física), las invariantes geométricas y el rechazo
-de patrones por debajo de la puntada mínima. También expone helpers que usa render_prueba.py.
+Checks creation (without simulating physics), geometric invariants and rejection of
+patterns below the minimum stitch size. Also exposes helpers used by render_prueba.py.
 """
 import math
 import os
@@ -12,124 +12,127 @@ import sys
 
 import bpy
 
-RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if RAIZ not in sys.path:
-    sys.path.insert(0, RAIZ)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 import cojin_punto_cruz as cp
 
 TEAL = (0.10, 0.42, 0.45)
-MOSTAZA = (0.80, 0.55, 0.10)
-AZUL = (0.05, 0.20, 0.30)
+MUSTARD = (0.80, 0.55, 0.10)
+NAVY = (0.05, 0.20, 0.30)
 
-ANCHO, ALTO, GROSOR = 0.40, 0.40, 0.18
+WIDTH, HEIGHT, THICKNESS = 0.40, 0.40, 0.18
 
 
-def patron_prueba(w, h):
-    """Píxeles opacos (i, j, r, g, b) de un patrón de w × h; j se cuenta desde abajo."""
-    pixeles = []
-    radio = 0.18 * h
+def test_pattern(w, h):
+    """Opaque pixels (i, j, r, g, b) of a w × h pattern; j counts from the bottom."""
+    pixels = []
+    radius = 0.18 * h
     cx, cy = 0.25 * w, 0.72 * h
     for j in range(h):
         for i in range(w):
             x, y = i + 0.5, j + 0.5
-            if (x - cx) ** 2 + (y - cy) ** 2 <= radio ** 2:
-                pixeles.append((i, j, *TEAL))
+            if (x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2:
+                pixels.append((i, j, *TEAL))
             elif 0.55 * w <= x <= 0.90 * w and 0.10 * h <= y <= 0.40 * h:
-                pixeles.append((i, j, *MOSTAZA))
+                pixels.append((i, j, *MUSTARD))
             elif abs(y - x * h / w) < 0.04 * h:
-                pixeles.append((i, j, *AZUL))
-    return pixeles
+                pixels.append((i, j, *NAVY))
+    return pixels
 
 
-def guardar_patron(pixeles, w, h, ruta):
-    """Guarda el patrón como PNG y lo devuelve cargado desde disco."""
-    img = bpy.data.images.new("patron", w, h, alpha=True)
-    datos = [0.0] * (w * h * 4)
-    for i, j, r, g, b in pixeles:
+def save_pattern(pixels, w, h, path):
+    """Save the pattern as a PNG and return it loaded from disk."""
+    img = bpy.data.images.new("pattern", w, h, alpha=True)
+    data = [0.0] * (w * h * 4)
+    for i, j, r, g, b in pixels:
         k = (j * w + i) * 4
-        datos[k:k + 4] = (r, g, b, 1.0)
-    img.pixels = datos
-    img.filepath_raw = ruta
+        data[k:k + 4] = (r, g, b, 1.0)
+    img.pixels = data
+    img.filepath_raw = path
     img.file_format = 'PNG'
     img.save()
     bpy.data.images.remove(img)
-    return bpy.data.images.load(ruta)
+    return bpy.data.images.load(path)
 
 
-def _crear_cancelado():
-    """El operador devuelve CANCELLED (y reporta ERROR). bpy.ops lo convierte en RuntimeError."""
-    antes = len(bpy.data.objects)
+def _expect_cancelled():
+    """The operator returns CANCELLED (and reports ERROR); bpy.ops raises RuntimeError."""
+    before = len(bpy.data.objects)
     try:
-        resultado = bpy.ops.cojin.crear()
+        result = bpy.ops.cushion.create()
     except RuntimeError:
-        resultado = {'CANCELLED'}
-    assert resultado == {'CANCELLED'}, resultado
-    assert len(bpy.data.objects) == antes, "se creó un objeto pese al rechazo"
+        result = {'CANCELLED'}
+    assert result == {'CANCELLED'}, result
+    assert len(bpy.data.objects) == before, "an object was created despite the rejection"
 
 
-def _instancias(ob):
+def _instances(ob):
     deps = bpy.context.evaluated_depsgraph_get()
     return [i for i in deps.object_instances if i.is_instance and i.parent.original == ob]
 
 
-def comprobar():
+def check():
     cp.register()
-    ajustes = bpy.context.scene.cojin_punto_cruz
-    ajustes.ancho, ajustes.alto = ANCHO * 100, ALTO * 100
-    ajustes.grosor = GROSOR * 100
-    ajustes.grosor_costura = 0.0
+    settings = bpy.context.scene.cushion
+    settings.width, settings.height = WIDTH * 100, HEIGHT * 100
+    settings.thickness = THICKNESS * 100
+    settings.seam_radius = 0.0
 
-    assert abs(cp.tamano_puntada_mm(40, 40, 40, 40) - 10.0) < 0.01
+    assert abs(cp.stitch_size_mm(40, 40, 40, 40) - 10.0) < 0.01
 
-    # Sin imagen -> rechazo.
-    ajustes.imagen = None
-    _crear_cancelado()
+    # No image -> rejected.
+    settings.image = None
+    _expect_cancelled()
 
-    # Patrón demasiado denso (< puntada mínima de 1,5 mm) -> rechazo.
-    ruta = os.path.join(RAIZ, "pruebas", "patron_denso.png")
-    ajustes.imagen = guardar_patron([(i, j, 0.6, 0.4, 0.2) for j in range(300) for i in range(300)],
-                                    300, 300, ruta)
-    _crear_cancelado()
+    # Too-dense pattern (< 1.5 mm minimum stitch) -> rejected.
+    path = os.path.join(ROOT, "pruebas", "patron_denso.png")
+    settings.image = save_pattern([(i, j, 0.6, 0.4, 0.2) for j in range(300) for i in range(300)],
+                                  300, 300, path)
+    _expect_cancelled()
 
-    # Patrón válido: 40 × 40 opaco sobre 40 cm -> cruz de 10 mm.
+    # Valid pattern: 40 × 40 opaque on 40 cm -> 10 mm stitch.
     w = h = 40
-    ruta = os.path.join(RAIZ, "pruebas", "patron_smoke.png")
-    ajustes.imagen = guardar_patron([(i, j, 0.6, 0.4, 0.2) for j in range(h) for i in range(w)],
-                                    w, h, ruta)
-    assert bpy.ops.cojin.crear() == {'FINISHED'}
+    path = os.path.join(ROOT, "pruebas", "patron_smoke.png")
+    settings.image = save_pattern([(i, j, 0.6, 0.4, 0.2) for j in range(h) for i in range(w)],
+                                  w, h, path)
+    assert bpy.ops.cushion.create() == {'FINISHED'}
     ob = bpy.context.view_layer.objects.active
-    assert ob is not None and ob.name == cp.OBJETO, ob
+    assert ob is not None and ob.name == cp.OBJECT_NAME, ob
 
-    # Pila de dos modificadores: física (Cloth) -> bordado (GN). La base ya es malla real.
-    assert [m.name for m in ob.modifiers] == [cp.MOD_FISICA, cp.MOD_BORDADO], \
+    # Modifier stack: physics (Cloth) -> embroidery (GN). The base is a real mesh.
+    assert [m.name for m in ob.modifiers] == [cp.MOD_PHYSICS, cp.MOD_EMBROIDERY], \
         [(m.name, m.type) for m in ob.modifiers]
     assert [m.type for m in ob.modifiers] == ['CLOTH', 'NODES'], \
         [(m.name, m.type) for m in ob.modifiers]
 
-    # Materiales: cuerpo con esterilla y funda; el hilo existe para las instancias.
-    usados = {m.name for m in bpy.data.materials if m.name in ("Esterilla", "Tela funda", "Hilo punto cruz")}
-    assert usados == {"Esterilla", "Tela funda", "Hilo punto cruz"}, usados
+    # Materials: body with canvas and backing; thread exists for the instances.
+    used = {m.name for m in bpy.data.materials
+            if m.name in ("Canvas", "Backing Fabric", "Cross-Stitch Thread")}
+    assert used == {"Canvas", "Backing Fabric", "Cross-Stitch Thread"}, used
 
     me = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-    assert all(math.isfinite(c) for v in me.vertices for c in v.co), "hay NaN"
-    for nombre in (cp.ATTR_FRENTE, cp.ATTR_UV, cp.ATTR_TELA):
-        assert me.attributes.get(nombre) is not None, nombre
+    assert all(math.isfinite(c) for v in me.vertices for c in v.co), "NaN found"
+    for name in (cp.ATTR_FRONT, cp.ATTR_UV, cp.ATTR_FABRIC):
+        assert me.attributes.get(name) is not None, name
 
     xs = [v.co.x for v in me.vertices]
     zs = [v.co.z for v in me.vertices]
     ys = [v.co.y for v in me.vertices]
-    ancho_med, alto_med, grosor_med = max(xs) - min(xs), max(zs) - min(zs), max(ys) - min(ys)
-    # La silueta acolchada recoge un poco las esquinas; comprobamos un rango razonable.
-    assert 0.88 * ANCHO <= ancho_med <= 1.02 * ANCHO, ancho_med
-    assert 0.88 * ALTO <= alto_med <= 1.02 * ALTO, alto_med
-    assert 0.80 * GROSOR <= grosor_med <= 1.02 * GROSOR, grosor_med
+    width_measured = max(xs) - min(xs)
+    height_measured = max(zs) - min(zs)
+    thickness_measured = max(ys) - min(ys)
+    # The quilted silhouette tucks the corners a little; check a sensible range.
+    assert 0.88 * WIDTH <= width_measured <= 1.02 * WIDTH, width_measured
+    assert 0.88 * HEIGHT <= height_measured <= 1.02 * HEIGHT, height_measured
+    assert 0.80 * THICKNESS <= thickness_measured <= 1.02 * THICKNESS, thickness_measured
 
-    # Una cruz por píxel opaco (patrón totalmente opaco -> W·H).
-    assert len(_instancias(ob)) == w * h, (len(_instancias(ob)), w * h)
+    # One cross per opaque pixel (fully opaque pattern -> W·H).
+    assert len(_instances(ob)) == w * h, (len(_instances(ob)), w * h)
 
     print("OK")
 
 
 if __name__ == "__main__":
-    comprobar()
+    check()

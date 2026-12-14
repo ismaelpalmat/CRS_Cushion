@@ -4,7 +4,7 @@ A Blender add-on that turns a pattern image into a cross-stitch cushion you can 
 
 I build product scenes for a small shop, and I kept needing stitched cushions that read as real up close. Modelling every little cross by hand wasn't going to happen, so I wrote this instead. You load a picture where each pixel is a stitch, and it builds the cushion for you: the canvas, the wool crosses, the seam around the border, and a soft padded body.
 
-It's a personal project and it's still growing. The panel is in Spanish for now, and I'm slowly making the whole thing more universal.
+It's a personal project and it's still growing. The panel is in English now, and I'm slowly making the whole thing more universal.
 
 ## What you get
 
@@ -14,8 +14,8 @@ It's a personal project and it's still growing. The panel is in Spanish for now,
 - **A shaped cushion, not a slab.** Domed faces, a natural sag and pinched corners.
 - **An edge seam** you can thicken or flatten to taste.
 - **Optional cloth physics** with a plumpness slider. Play the timeline to let it settle, then freeze the pose if you want to bake it.
-- **Two wool gauges:** fine (around 3 mm stitches) and coarse (around 5 mm).
-- **Stitch size is worked out for you** from the cushion size and the picture, and shown in cm and mm. It won't go below 3 mm.
+- **Three wool gauges:** extra fine (around 2 mm stitches), fine (around 3 mm) and coarse (around 5 mm).
+- **Stitch size is worked out for you** from the cushion size and the picture, and shown in cm and mm. It won't go below 1.5 mm.
 - **Your colours:** canvas and backing are separate, you can ignore a solid background, and transparency is respected. White gets stitched, transparent doesn't.
 - **Reads PNG, JPG, WebP, BMP, TGA and TIFF,** and packs the image into the .blend.
 - **Stays editable.** Everything is procedural and saved inside the file, so a cushion keeps working even if the add-on isn't installed.
@@ -28,29 +28,28 @@ If you'd rather not install it, open the file in Blender's Text Editor and hit *
 
 ## Use it
 
-1. In the 3D Viewport, open the sidebar with **N** and go to the **Cojín** tab.
-2. Hit **Cargar patrón** and pick your image.
+1. In the 3D Viewport, open the sidebar with **N** and go to the **Cushion** tab.
+2. Hit **Load Pattern** and pick your image.
 3. Set the width, height and thickness in cm, plus the seam radius and wool gauge.
 4. Choose the canvas and backing colours.
-5. Turn on **Frente abultado** and **Simular física (Cloth)** with the **Mullido** slider if you want it soft and padded.
-6. Hit **Crear cojín**. It shows up at the 3D cursor, standing and facing you.
-7. To simulate, play the timeline, then hit **Congelar pose** when it looks right to bake the shape and keep the scene light.
+5. Turn on **Puffy front** and **Simulate physics (Cloth)** with the **Plumpness** slider if you want it soft and padded.
+6. Hit **Create Cushion**. It shows up at the 3D cursor, standing and facing you.
+7. To simulate, play the timeline, then hit **Freeze Pose** when it looks right to bake the shape and keep the scene light.
 
-The panel tells you the stitch size as you go, in cm and mm. Below 3 mm the *Crear* button greys out and it suggests using fewer pixels or a bigger cushion.
+The panel tells you the stitch size as you go, in cm and mm. Below 1.5 mm the *Create* button greys out and it suggests using fewer pixels or a bigger cushion.
 
 ## About the pattern
 
-Any image works, as long as each pixel is one stitch. Transparent pixels are skipped and white ones are stitched. If your pattern sits on a solid background colour, turn on **Ignorar fondo** and pick that colour.
+Any image works, as long as each pixel is one stitch. Transparent pixels are skipped and white ones are stitched. If your pattern sits on a solid background colour, turn on **Ignore background** and pick that colour.
 
 The panel also suggests the ideal pattern resolution for the gauge you picked, which is handy when you're preparing images outside Blender.
 
 ## How it's put together
 
-It's a single Python file. When you create a cushion it stacks three modifiers on one mesh:
+It's a single Python file. When you create a cushion it builds a real closed mesh (one cell per pixel), then stacks two modifiers on it:
 
-1. **Cojín Base** (Geometry Nodes) builds the closed body, the quilted shape, the edge seam and the materials.
-2. **Física Tela** (Cloth) adds the soft-body simulation with internal puffs and pressure. You can switch it off from the panel.
-3. **Cojín Bordado** (Geometry Nodes) reads the deformed body and puts one cross on each cell, plus the cord around the edge.
+1. **Cloth Physics** simulates the soft body with pressure and padding. You can switch it off from the panel and freeze the pose when you like the result.
+2. **Cushion Embroidery** (Geometry Nodes) reads the deformed mesh and puts one cross on each cell, plus the cord around the edge.
 
 No external texture files anywhere. It's all procedural and it all lives in the .blend.
 
@@ -66,7 +65,7 @@ No external texture files anywhere. It's all procedural and it all lives in the 
 
 ## There's still work to do
 
-An English (or bilingual) panel, a photo-to-pattern converter, more canvas and seam presets, and maybe an export-friendly version with baked maps.
+A photo-to-pattern converter, more canvas and seam presets, and maybe an export-friendly version with baked maps.
 
 Issues and pull requests are welcome. This started as my own tool and I'm making it more universal bit by bit.
 
@@ -85,7 +84,7 @@ Un add-on para Blender que convierte una imagen de patrón en un cojín bordado 
 
 Trabajo en escenas de producto para una tienda y necesitaba cojines bordados que se vieran reales de cerca. Modelar cada cruce a mano no era una opción, así que escribí esto. Cargas una imagen donde cada píxel es una puntada y te arma el cojín: la tela, las cruces de lana, la costura del borde y un cuerpo blando con relleno.
 
-Es un proyecto personal y todavía está creciendo. Por ahora el panel está en español, y de a poco lo voy haciendo más universal.
+Es un proyecto personal y todavía está creciendo. El panel ya está en inglés, y de a poco lo voy haciendo más universal.
 
 ## Qué trae
 
@@ -95,8 +94,8 @@ Es un proyecto personal y todavía está creciendo. Por ahora el panel está en 
 - **Un cojín con forma, no una tabla.** Caras abombadas, caída natural y esquinas recogidas.
 - **Costura de borde** que puedes engordar o dejar plana.
 - **Física de tela opcional** con un slider de mullido. Reproduce la línea de tiempo para que se asiente y luego congela la pose si quieres hornearla.
-- **Dos calibres de lana:** fina (cruces de unos 3 mm) y gruesa (de unos 5 mm).
-- **El tamaño de puntada sale solo** del tamaño del cojín y de la imagen, y se muestra en cm y mm. No baja de 3 mm.
+- **Tres calibres de lana:** extra fina (cruces de unos 2 mm), fina (de unos 3 mm) y gruesa (de unos 5 mm).
+- **El tamaño de puntada sale solo** del tamaño del cojín y de la imagen, y se muestra en cm y mm. No baja de 1,5 mm.
 - **Tus colores:** esterilla y funda van por separado, puedes ignorar un fondo sólido y se respeta la transparencia. El blanco se borda, lo transparente no.
 - **Lee PNG, JPG, WebP, BMP, TGA y TIFF,** y empaqueta la imagen dentro del .blend.
 - **Queda editable.** Todo es procedural y vive dentro del archivo, así que el cojín sigue funcionando aunque el add-on no esté instalado.
@@ -109,29 +108,28 @@ Si prefieres no instalarlo, abre el archivo en el Editor de texto de Blender y p
 
 ## Usarlo
 
-1. En la Vista 3D, abre la barra lateral con **N** y entra en la pestaña **Cojín**.
-2. Pulsa **Cargar patrón** y elige tu imagen.
+1. En la Vista 3D, abre la barra lateral con **N** y entra en la pestaña **Cushion**.
+2. Pulsa **Load Pattern** y elige tu imagen.
 3. Ajusta ancho, alto y grosor en cm, más el radio de la costura y el calibre de lana.
 4. Elige los colores de esterilla y funda.
-5. Activa **Frente abultado** y **Simular física (Cloth)** con el slider **Mullido** si lo quieres blando y con relleno.
-6. Pulsa **Crear cojín**. Aparece en el cursor 3D, de pie y mirándote.
-7. Para simular, reproduce la línea de tiempo y, cuando te guste, pulsa **Congelar pose** para hornear la forma y aligerar la escena.
+5. Activa **Puffy front** y **Simulate physics (Cloth)** con el slider **Plumpness** si lo quieres blando y con relleno.
+6. Pulsa **Create Cushion**. Aparece en el cursor 3D, de pie y mirándote.
+7. Para simular, reproduce la línea de tiempo y, cuando te guste, pulsa **Freeze Pose** para hornear la forma y aligerar la escena.
 
-El panel te va diciendo el tamaño de puntada, en cm y mm. Por debajo de 3 mm el botón *Crear* se desactiva y te sugiere usar menos píxeles o un cojín más grande.
+El panel te va diciendo el tamaño de puntada, en cm y mm. Por debajo de 1,5 mm el botón *Create* se desactiva y te sugiere usar menos píxeles o un cojín más grande.
 
 ## Sobre el patrón
 
-Sirve cualquier imagen donde cada píxel sea una puntada. Los píxeles transparentes se saltan y los blancos se bordan. Si tu patrón tiene un fondo de color sólido, activa **Ignorar fondo** y elige ese color.
+Sirve cualquier imagen donde cada píxel sea una puntada. Los píxeles transparentes se saltan y los blancos se bordan. Si tu patrón tiene un fondo de color sólido, activa **Ignore background** y elige ese color.
 
 El panel también te sugiere la resolución ideal del patrón para el calibre que elegiste, que viene bien cuando preparas las imágenes fuera de Blender.
 
 ## Cómo está hecho
 
-Es un solo archivo Python. Al crear un cojín se apilan tres modificadores en una malla:
+Es un solo archivo Python. Al crear un cojín se construye una malla real cerrada (una celda por píxel) y encima se apilan dos modificadores:
 
-1. **Cojín Base** (Geometry Nodes) arma el cuerpo cerrado, la forma acolchada, la costura del borde y los materiales.
-2. **Física Tela** (Cloth) añade la simulación de cuerpo blando con bolsas internas y presión. La puedes apagar desde el panel.
-3. **Cojín Bordado** (Geometry Nodes) lee la malla deformada y pone una cruz en cada celda, más el cordón del borde.
+1. **Cloth Physics** simula el cuerpo blando con presión y relleno. La puedes apagar desde el panel y congelar la pose cuando te guste el resultado.
+2. **Cushion Embroidery** (Geometry Nodes) lee la malla deformada y pone una cruz en cada celda, más el cordón del borde.
 
 Nada de texturas externas. Todo es procedural y todo vive dentro del .blend.
 
@@ -147,7 +145,7 @@ Nada de texturas externas. Todo es procedural y todo vive dentro del .blend.
 
 ## Queda trabajo
 
-Un panel en inglés (o bilingüe), un conversor de foto a patrón, más presets de esterilla y costura, y quizá una versión lista para exportar con mapas horneados.
+Un conversor de foto a patrón, más presets de esterilla y costura, y quizá una versión lista para exportar con mapas horneados.
 
 Las incidencias y pull requests son bienvenidos. Esto empezó como mi herramienta y lo voy haciendo más universal de a poco.
 
