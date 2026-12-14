@@ -1,4 +1,4 @@
-# Cojín de punto cruz
+# CRS_Cushion
 
 Descripción del proyecto para retomar el trabajo sin contexto previo. 5 de diciembre de 2026.
 
@@ -25,13 +25,13 @@ Un add-on de Blender 5.3 con un panel que genera cojines bordados en punto cruz,
 | `docs/2026-12-05-cojin-punto-cruz-design.md` | Diseño aprobado |
 | `docs/superpowers/plans/2026-12-05-cojin-punto-cruz.md` | Plan de implementación |
 | `patrones/FATIMA_.png` | Foto del cojín real de la tienda. Sirve de referencia visual; no es un patrón |
-| `cojin_punto_cruz.py` | El add-on. Lo creará el plan |
+| `CRS_Cushion.py` | El add-on. Lo creará el plan |
 | `pruebas/` | Comprobación automática y render de prueba. Los creará el plan |
 | `README.md` | Descripción del proyecto. El plan le añadirá la instalación y el uso |
 
 ## Decisiones ya tomadas
 
-- Un solo archivo `cojin_punto_cruz.py`. El cojín es un objeto de malla con un modificador de Geometry Nodes, así que funciona aunque el add-on no esté instalado.
+- Un solo archivo `CRS_Cushion.py`. El cojín es un objeto de malla con un modificador de Geometry Nodes, así que funciona aunque el add-on no esté instalado.
 - El patrón entra como imagen: cada píxel es una puntada, los píxeles transparentes no llevan puntada, y hay una casilla para ignorar un color de fondo.
 - El tamaño de puntada se deduce del tamaño del cojín y del patrón; el panel lo muestra en milímetros.
 - El frente entero es esterilla, como en el cojín real, y el dorso lleva la tela de funda. Son dos colores distintos.

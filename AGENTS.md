@@ -1,10 +1,10 @@
-# AGENTS — Cojín de punto cruz
+# AGENTS — CRS_Cushion
 
 Instrucciones para trabajar en este proyecto sin contexto previo. Léelo entero antes de tocar nada.
 
 ## Qué es
 
-Add-on de Blender 5.3, en un solo archivo (`cojin_punto_cruz.py`), que genera cojines bordados en punto cruz a medida: eliges una imagen de patrón (cada píxel es una puntada) y el tamaño en centímetros, y crea el cojín con el bordado ya puesto, listo para renderizar. Pensado para escenas de producto tipo IKEA.
+Add-on de Blender 5.3, en un solo archivo (`CRS_Cushion.py`), que genera cojines bordados en punto cruz a medida: eliges una imagen de patrón (cada píxel es una puntada) y el tamaño en centímetros, y crea el cojín con el bordado ya puesto, listo para renderizar. Pensado para escenas de producto tipo IKEA.
 
 ## Estado
 
@@ -27,7 +27,7 @@ Sale `OK` y código 0 si todo está bien. La comprobación crea `pruebas/patron_
 
 ## Arquitectura
 
-El add-on solo crea tres cosas por archivo: el grupo de Geometry Nodes "Cojín punto cruz", los tres materiales ("Hilo punto cruz", "Esterilla", "Tela funda") y el objeto "Cojín punto cruz" con un modificador de Geometry Nodes ya configurado. Toda la geometría (frente de esterilla, dorso de funda y las cruces de hilo) se construye en el modificador, así que **el cojín funciona en cualquier `.blend` aunque el add-on no esté instalado**.
+El add-on construye una malla real cerrada del cojín y le apila dos modificadores: "Cloth Physics" (simulación) y "Cushion Embroidery" (Geometry Nodes que instancia las puntadas y la costura). Crea el objeto "CRS_Cushion" y los materiales "Cross-Stitch Thread", "Canvas" y "Backing Fabric". Todo queda dentro del `.blend`, así que **el cojín funciona en cualquier `.blend` aunque el add-on no esté instalado**.
 
 - El patrón entra como imagen: cada píxel es una puntada, los píxeles transparentes no llevan puntada, y hay una casilla "Ignorar fondo" para patrones con fondo de color.
 - En el trabajo real del usuario **hasta el blanco se borda**: el patrón va con fondo blanco opaco (cobertura total), no transparente.
@@ -36,13 +36,13 @@ El add-on solo crea tres cosas por archivo: el grupo de Geometry Nodes "Cojín p
 
 ## Decisiones y convenciones
 
-- Un solo archivo `cojin_punto_cruz.py`. Interfaz en español.
+- Un solo archivo `CRS_Cushion.py`. Interfaz en inglés.
 - Unidades: **centímetros en el panel, metros dentro del modificador** (cm → m dividiendo por 100).
 - Los colores se guardan en lineal. Hueso = `(0.85, 0.77, 0.60, 1.0)`.
-- Constantes y nombres exactos: grupo/objeto "Cojín punto cruz"; atributos `uv_puntada`, `color_tela`, `color_hilo`, `normal_cara`.
+- Nombres exactos: objeto `CRS_Cushion`, grupo de nodos `Cushion Embroidery`, materiales `Cross-Stitch Thread`, `Canvas` y `Backing Fabric`; atributos `stitch_uv`, `is_front`, `fabric_color`, `thread_color`, `face_normal`, `tangent_u`, `cell_size`.
 - La imagen del patrón se empaqueta dentro del `.blend` al crear el cojín (`imagen.pack()`).
 - El cojín se crea de pie, frente hacia −Y, altura hacia +Z.
-- Constante actual `PUNTADA_MINIMA_MM = 5.0`: el operador rechaza crear el cojín si la puntada saldría menor.
+- Constante actual `MIN_STITCH_MM = 1.5`: el operador rechaza crear el cojín si la puntada saldría menor.
 
 ## Gotchas de Blender 5.3 (comprobados)
 
@@ -55,7 +55,7 @@ El add-on solo crea tres cosas por archivo: el grupo de Geometry Nodes "Cojín p
 
 | Ruta | Qué es |
 |---|---|
-| `cojin_punto_cruz.py` | El add-on completo |
+| `CRS_Cushion.py` | El add-on completo |
 | `pruebas/comprobar.py` | Comprobación automática |
 | `pruebas/render_prueba.py` | Render de prueba (Cycles) para revisar a ojo |
 | `patrones/FATIMA_.png` | Foto del cojín real de referencia (no es un patrón) |

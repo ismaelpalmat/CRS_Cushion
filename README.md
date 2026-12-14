@@ -1,4 +1,4 @@
-# Cross-Stitch Cushion
+# CRS_Cushion
 
 A Blender add-on that turns a pattern image into a cross-stitch cushion you can drop straight into a render.
 
@@ -22,7 +22,7 @@ It's a personal project and it's still growing. The panel is in English now, and
 
 ## Install
 
-As an add-on: *Edit → Preferences → Add-ons → Install from Disk* and pick `cojin_punto_cruz.py`. Turn it on in the list if it doesn't enable itself.
+As an add-on: *Edit → Preferences → Add-ons → Install from Disk* and pick `CRS_Cushion.py`. Turn it on in the list if it doesn't enable itself.
 
 If you'd rather not install it, open the file in Blender's Text Editor and hit *Run Script*. The panel stays around until you close Blender.
 
@@ -57,7 +57,7 @@ No external texture files anywhere. It's all procedural and it all lives in the 
 
 | Path | What it is |
 |---|---|
-| `cojin_punto_cruz.py` | The add-on, in one file |
+| `CRS_Cushion.py` | The add-on, in one file |
 | `pruebas/` | The automatic check and test renders |
 | `patrones/` | Example and reference patterns |
 | `docs/` | Design notes and the plan |
@@ -78,7 +78,7 @@ Repo: <https://github.com/ismaelpalmat/cr_stitch>
 ---
 ---
 
-# Cojín de punto cruz
+# CRS_Cushion
 
 Un add-on para Blender que convierte una imagen de patrón en un cojín bordado en punto cruz, listo para meter en un render.
 
@@ -102,7 +102,7 @@ Es un proyecto personal y todavía está creciendo. El panel ya está en inglés
 
 ## Instalar
 
-Como add-on: *Editar → Preferencias → Complementos → Instalar desde disco* y eliges `cojin_punto_cruz.py`. Si no se activa solo, lo activas en la lista.
+Como add-on: *Editar → Preferencias → Complementos → Instalar desde disco* y eliges `CRS_Cushion.py`. Si no se activa solo, lo activas en la lista.
 
 Si prefieres no instalarlo, abre el archivo en el Editor de texto de Blender y pulsa *Ejecutar script*. El panel queda hasta que cierres Blender.
 
@@ -137,7 +137,7 @@ Nada de texturas externas. Todo es procedural y todo vive dentro del .blend.
 
 | Ruta | Qué es |
 |---|---|
-| `cojin_punto_cruz.py` | El add-on, en un solo archivo |
+| `CRS_Cushion.py` | El add-on, en un solo archivo |
 | `pruebas/` | La comprobación automática y los renders de prueba |
 | `patrones/` | Patrones de ejemplo y de referencia |
 | `docs/` | Notas de diseño y el plan |

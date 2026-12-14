@@ -1,4 +1,4 @@
-"""Automatic check for the Cross-Stitch Cushion add-on (real mesh + physics + embroidery).
+"""Automatic check for the CRS_Cushion add-on (real mesh + physics + embroidery).
 
 Run:
   blender -b --factory-startup --python-exit-code 1 --python pruebas/comprobar.py
@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import cojin_punto_cruz as cp
+import CRS_Cushion as cp
 
 TEAL = (0.10, 0.42, 0.45)
 MUSTARD = (0.80, 0.55, 0.10)

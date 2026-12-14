@@ -1,4 +1,4 @@
-"""Cross-Stitch Cushion: Blender 5.3 add-on.
+"""CRS_Cushion: Blender 5.3 add-on.
 
 Generates custom cross-stitch cushions with a real physical mesh,
 pure color-island separation, realistic wool embroidery and soft cloth physics.
@@ -20,7 +20,7 @@ from bpy.types import Image, Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ImportHelper
 
 bl_info = {
-    "name": "Cross-Stitch Cushion",
+    "name": "CRS_Cushion",
     "author": "Ismael Palma",
     "version": (1, 20, 0),
     "blender": (5, 3, 0),
@@ -32,7 +32,7 @@ bl_info = {
 GROUP_EMBROIDERY = "Cushion Embroidery"
 MOD_PHYSICS = "Cloth Physics"
 MOD_EMBROIDERY = "Cushion Embroidery"
-OBJECT_NAME = "Cross-Stitch Cushion"
+OBJECT_NAME = "CRS_Cushion"
 
 ATTR_UV = "stitch_uv"
 ATTR_FRONT = "is_front"
@@ -1106,7 +1106,7 @@ class CUSHION_PT_panel(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "Cushion"
-    bl_label = "Cross-Stitch Cushion"
+    bl_label = "CRS_Cushion"
 
     def draw(self, context):
         settings = context.scene.cushion

@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import cojin_punto_cruz as cp
+import CRS_Cushion as cp
 from comprobar import save_pattern, test_pattern
 
 
