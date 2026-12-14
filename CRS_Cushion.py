@@ -1,7 +1,7 @@
 """CRS_Cushion: Blender 5.3 add-on.
 
 Generates custom cross-stitch cushions with a lightweight physics proxy +
-Surface Deform, pure color-island separation, realistic wool embroidery and soft cloth physics.
+Surface Deform, built-in physics presets, pure color-island separation, and realistic wool embroidery.
 """
 import math
 
@@ -22,14 +22,14 @@ from bpy_extras.io_utils import ImportHelper
 bl_info = {
     "name": "CRS_Cushion",
     "author": "Ismael Palma",
-    "version": (1, 21, 0),
+    "version": (1, 22, 0),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Cushion",
-    "description": "Generate custom cross-stitch cushions with realistic wool embroidery and fast proxy cloth physics",
+    "description": "Generate custom cross-stitch cushions with wool embroidery and one-click physics presets",
     "category": "Add Mesh",
 }
 
-GROUP_EMBROIDERY = "Cushion Embroidery"
+GROUP_EMBROIDERY = "Cushion Embroidery v2"
 MOD_DEFORM = "Proxy Deform"
 MOD_PHYSICS = "Cloth Physics"
 MOD_EMBROIDERY = "Cushion Embroidery"
@@ -58,6 +58,75 @@ WOOL_RADIUS_FINE = 0.34
 WOOL_RADIUS_COARSE = 0.39
 
 PROXY_TARGET_SIDE = 30
+
+PHYSICS_PRESETS = {
+    'PLUSH': {
+        "plumpness": 50.0,
+        "quality": 6,
+        "total_mass": 0.60,
+        "air_damping": 0.08,
+        "tension": 42.0,
+        "compression": 42.0,
+        "shear": 22.0,
+        "bending": 5.5,
+        "damping": 2.0,
+        "bending_damping": 1.8,
+        "pressure": 3.2,
+        "col_quality": 4,
+        "distance_min": 0.0045,
+        "friction": 28.0,
+    },
+    'FIRM': {
+        "plumpness": 20.0,
+        "quality": 6,
+        "total_mass": 0.70,
+        "air_damping": 0.08,
+        "tension": 60.0,
+        "compression": 60.0,
+        "shear": 35.0,
+        "bending": 11.0,
+        "damping": 2.5,
+        "bending_damping": 2.5,
+        "pressure": 4.0,
+        "col_quality": 4,
+        "distance_min": 0.0045,
+        "friction": 30.0,
+    },
+    'SOFT_DOWN': {
+        "plumpness": 80.0,
+        "quality": 7,
+        "total_mass": 0.55,
+        "air_damping": 0.10,
+        "tension": 30.0,
+        "compression": 30.0,
+        "shear": 15.0,
+        "bending": 2.2,
+        "damping": 1.8,
+        "bending_damping": 1.2,
+        "pressure": 2.3,
+        "col_quality": 5,
+        "distance_min": 0.0045,
+        "friction": 25.0,
+    },
+    'FLOOR': {
+        "plumpness": 35.0,
+        "quality": 7,
+        "total_mass": 1.25,
+        "air_damping": 0.06,
+        "tension": 55.0,
+        "compression": 55.0,
+        "shear": 30.0,
+        "bending": 8.5,
+        "damping": 3.0,
+        "bending_damping": 2.5,
+        "pressure": 3.8,
+        "col_quality": 5,
+        "distance_min": 0.005,
+        "friction": 40.0,
+    },
+}
+
+_UPDATING_PRESET = False
 
 
 def _mm(value):
@@ -475,9 +544,6 @@ def _leg(tree, start, end, peak, sink, radius_socket, width_factor=1.0, resample
 
     profile_t = _m(tree, 'SUBTRACT', 1.0, _m(tree, 'MULTIPLY', 0.60, c2))
     final_radius = _m(tree, 'MULTIPLY', _m(tree, 'MULTIPLY', radius_socket, width_factor), profile_t)
-    set_radius = tree.nodes.new("GeometryNodeSetCurveRadius")
-    tree.links.new(curve, set_radius.inputs["Curve"])
-    tree.links.new(final_radius, set_radius.inputs["Radius"])
 
     profile = tree.nodes.new("GeometryNodeCurvePrimitiveCircle")
     profile.inputs["Resolution"].default_value = profile_resolution
@@ -485,8 +551,9 @@ def _leg(tree, start, end, peak, sink, radius_socket, width_factor=1.0, resample
 
     tube = tree.nodes.new("GeometryNodeCurveToMesh")
     tube.inputs["Fill Caps"].default_value = True
-    tree.links.new(set_radius.outputs["Curve"], tube.inputs["Curve"])
+    tree.links.new(curve, tube.inputs["Curve"])
     tree.links.new(profile.outputs["Curve"], tube.inputs["Profile Curve"])
+    tree.links.new(final_radius, tube.inputs["Scale"])
 
     flatten = tree.nodes.new("GeometryNodeTransform")
     flatten.inputs["Scale"].default_value = (1.0, 1.0, 0.65)
@@ -501,10 +568,7 @@ def _leg(tree, start, end, peak, sink, radius_socket, width_factor=1.0, resample
 
 
 def _cross(tree, mat, radius_socket, low=False):
-    """Dense stitch that covers the whole cell and finishes cleanly at the edge seam.
-
-    `low` builds a light version (few segments) used only for viewport display.
-    """
+    """Dense stitch that covers the whole cell and finishes cleanly at the edge seam."""
     resample_count = 3 if low else 11
     profile_resolution = 4 if low else 12
     union = tree.nodes.new("GeometryNodeJoinGeometry")
@@ -900,37 +964,27 @@ def _resolve_cushion_and_proxy(ob):
 
 
 def _bind_surface_deform(context, ob, proxy):
-    """Bind Surface Deform on the detailed cushion to the low-res proxy at rest (no frame jump)."""
+    """Bind Surface Deform on the detailed cushion to the low-res proxy on the start frame."""
     if ob is None or proxy is None or MOD_DEFORM not in ob.modifiers:
         return
+    scene = context.scene
+    if scene.frame_current != scene.frame_start:
+        scene.frame_set(scene.frame_start)
+
     mod = ob.modifiers[MOD_DEFORM]
     mod.target = proxy
     mod.falloff = 4.0
     mod.strength = 1.0
 
-    # Bind against the proxy's rest shape: mute its Cloth so the current simulation frame
-    # cannot skew the bind. This avoids jumping the timeline back to the start frame.
-    cloth = proxy.modifiers.get(MOD_PHYSICS)
-    cloth_shown = cloth.show_viewport if cloth is not None else None
-    if cloth is not None:
-        cloth.show_viewport = False
-    proxy.update_tag()
-    context.view_layer.update()
-    try:
-        with context.temp_override(
-            object=ob,
-            active_object=ob,
-            selected_objects=[ob],
-            selected_editable_objects=[ob],
-        ):
-            if context.mode != 'OBJECT':
-                bpy.ops.object.mode_set(mode='OBJECT')
-            bpy.ops.object.surfacedeform_bind(modifier=MOD_DEFORM)
-    finally:
-        if cloth is not None:
-            cloth.show_viewport = cloth_shown
-        proxy.update_tag()
-        context.view_layer.update()
+    with context.temp_override(
+        object=ob,
+        active_object=ob,
+        selected_objects=[ob],
+        selected_editable_objects=[ob],
+    ):
+        if context.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        bpy.ops.object.surfacedeform_bind(modifier=MOD_DEFORM)
 
 
 def _remove_proxy(proxy):
@@ -943,59 +997,64 @@ def _remove_proxy(proxy):
         bpy.data.meshes.remove(proxy_mesh)
 
 
-def _clear_cloth_cache(context, proxy):
-    """Drop a baked proxy simulation so a rebuilt mesh does not reuse stale cache data."""
-    if proxy is None:
-        return
-    mod = proxy.modifiers.get(MOD_PHYSICS)
-    if mod is None or not mod.point_cache.is_baked:
-        return
-    try:
-        with context.temp_override(scene=context.scene, active_object=proxy, point_cache=mod.point_cache):
-            bpy.ops.ptcache.free_bake()
-    except RuntimeError:
-        pass
-
-
-def _configure_cloth(mod_cloth, active, plumpness_pct=50.0, quality=5, num_vertices=1800):
+def _configure_cloth(mod_cloth, active, preset_key='PLUSH', plumpness_pct=50.0, quality=6, num_vertices=1800):
+    cfg = PHYSICS_PRESETS.get(preset_key, PHYSICS_PRESETS['PLUSH'])
     t = max(0.0, min(1.0, plumpness_pct / 100.0))
-    # Constant total weight (~550 g) regardless of vertex count, with low air resistance to fall fast.
-    vertex_mass = min(0.004, max(0.0001, 0.55 / max(1, num_vertices)))
+    base_t = cfg["plumpness"] / 100.0
+    delta_t = t - base_t
+
+    vertex_mass = min(0.005, max(0.0001, cfg["total_mass"] / max(1, num_vertices)))
 
     s = mod_cloth.settings
     _set_if_exists(s, "quality", int(quality))
     _set_if_exists(s, "mass", vertex_mass)
-    _set_if_exists(s, "air_damping", 0.08)
-    _set_if_exists(s, "tension_stiffness", 45.0 - 15.0 * t)
-    _set_if_exists(s, "compression_stiffness", 45.0 - 15.0 * t)
-    _set_if_exists(s, "shear_stiffness", 25.0 - 10.0 * t)
-    _set_if_exists(s, "bending_stiffness", 8.0 - 6.5 * t)
-    _set_if_exists(s, "bending_damping", 1.5)
+    _set_if_exists(s, "air_damping", cfg["air_damping"])
+    _set_if_exists(s, "tension_stiffness", max(10.0, cfg["tension"] - 18.0 * delta_t))
+    _set_if_exists(s, "compression_stiffness", max(10.0, cfg["compression"] - 18.0 * delta_t))
+    _set_if_exists(s, "shear_stiffness", max(5.0, cfg["shear"] - 12.0 * delta_t))
+    _set_if_exists(s, "bending_stiffness", max(0.6, cfg["bending"] - 7.5 * delta_t))
+    _set_if_exists(s, "tension_damping", cfg["damping"])
+    _set_if_exists(s, "compression_damping", cfg["damping"])
+    _set_if_exists(s, "shear_damping", cfg["damping"])
+    _set_if_exists(s, "bending_damping", cfg["bending_damping"])
 
     _set_if_exists(s, "use_internal_springs", False)
 
     _set_if_exists(s, "use_pressure", True)
-    _set_if_exists(s, "uniform_pressure_force", 3.6 - 1.2 * t)
+    _set_if_exists(s, "uniform_pressure_force", max(0.8, cfg["pressure"] - 1.4 * delta_t))
     _set_if_exists(s, "use_pressure_volume", False)
     _set_if_exists(s, "pressure_factor", 1.0)
 
     c = mod_cloth.collision_settings
     _set_if_exists(c, "use_collision", True)
+    _set_if_exists(c, "collision_quality", cfg["col_quality"])
     _set_if_exists(c, "use_self_collision", False)
-    _set_if_exists(c, "distance_min", 0.003)
-    _set_if_exists(c, "friction", 20.0)
+    _set_if_exists(c, "distance_min", cfg["distance_min"])
+    _set_if_exists(c, "friction", cfg["friction"])
 
     mod_cloth.show_viewport = active
     mod_cloth.show_render = active
 
 
-def _sync_physics_state(ob, proxy, active, plumpness_pct, quality):
-    if proxy is not None and MOD_PHYSICS in proxy.modifiers:
+def _sync_physics_state(ob, proxy, active, preset_key, plumpness_pct, quality):
+    mod_cloth = _get_cloth_mod(proxy)
+    if mod_cloth is not None:
         num_verts = len(proxy.data.vertices) if isinstance(proxy.data, bpy.types.Mesh) else 1800
-        _configure_cloth(proxy.modifiers[MOD_PHYSICS], active, plumpness_pct, quality, num_verts)
+        _configure_cloth(mod_cloth, active, preset_key, plumpness_pct, quality, num_verts)
     if ob is not None and MOD_DEFORM in ob.modifiers:
         ob.modifiers[MOD_DEFORM].show_viewport = active
         ob.modifiers[MOD_DEFORM].show_render = active
+
+
+def _get_cloth_mod(obj):
+    if obj is None:
+        return None
+    if MOD_PHYSICS in obj.modifiers:
+        return obj.modifiers[MOD_PHYSICS]
+    for m in obj.modifiers:
+        if m.type == 'CLOTH':
+            return m
+    return None
 
 
 def create_cushion(context):
@@ -1047,6 +1106,7 @@ def create_cushion(context):
     _configure_cloth(
         physics_mod,
         settings.use_physics,
+        settings.physics_preset,
         settings.plumpness,
         settings.physics_quality,
         len(proxy_mesh.vertices),
@@ -1094,10 +1154,9 @@ def _update_base_mesh(self, context):
     _build_cushion_mesh(ob.data, self, img.size[0], img.size[1], triangulate=False)
 
     if proxy is not None and isinstance(proxy.data, bpy.types.Mesh):
-        _clear_cloth_cache(context, proxy)
         px_w, px_h = _proxy_resolution(img.size[0], img.size[1])
         _build_cushion_mesh(proxy.data, self, px_w, px_h, triangulate=True)
-        _sync_physics_state(ob, proxy, self.use_physics, self.plumpness, self.physics_quality)
+        _sync_physics_state(ob, proxy, self.use_physics, self.physics_preset, self.plumpness, self.physics_quality)
         _bind_surface_deform(context, ob, proxy)
         proxy.update_tag()
 
@@ -1112,10 +1171,26 @@ def _update_base_mesh(self, context):
     ob.update_tag()
 
 
+def _on_preset_changed(self, context):
+    global _UPDATING_PRESET
+    if _UPDATING_PRESET:
+        return
+    cfg = PHYSICS_PRESETS.get(self.physics_preset, PHYSICS_PRESETS['PLUSH'])
+    _UPDATING_PRESET = True
+    try:
+        self.plumpness = cfg["plumpness"]
+        self.physics_quality = cfg["quality"]
+    finally:
+        _UPDATING_PRESET = False
+    _update_physics(self, context)
+
+
 def _update_physics(self, context):
+    if _UPDATING_PRESET:
+        return
     ob, proxy = _resolve_cushion_and_proxy(context.active_object)
     if ob is not None:
-        _sync_physics_state(ob, proxy, self.use_physics, self.plumpness, self.physics_quality)
+        _sync_physics_state(ob, proxy, self.use_physics, self.physics_preset, self.plumpness, self.physics_quality)
         ob.update_tag()
 
 
@@ -1197,6 +1272,18 @@ class CushionSettings(PropertyGroup):
         update=_update_physics,
         description="Simulate a lightweight proxy and deform the full-resolution embroidery when playing the timeline",
     )
+    physics_preset: EnumProperty(
+        name="Physics Preset",
+        description="Ready-to-use cushion fill and fabric stiffness presets",
+        items=[
+            ('PLUSH', "Plush Throw Cushion", "Balanced upholstery fill that holds shape on sofas or rugs without sinking"),
+            ('FIRM', "Firm Tapestry", "Structured cushion that stays upright against a backrest with minimal creasing"),
+            ('SOFT_DOWN', "Soft Down / Slouchy", "Soft feather-like fill with deeper natural folds and relaxed corners"),
+            ('FLOOR', "Heavy Floor Cushion", "Dense, supportive floor cushion designed to rest flat on rugs"),
+        ],
+        default='PLUSH',
+        update=_on_preset_changed,
+    )
     plumpness: FloatProperty(
         name="Plumpness",
         default=50.0,
@@ -1204,11 +1291,11 @@ class CushionSettings(PropertyGroup):
         max=100.0,
         subtype='PERCENTAGE',
         update=_update_physics,
-        description="How soft the padding is (higher = more sag and folds)",
+        description="Fine-tune fill softness (higher = softer sag and deeper folds)",
     )
     physics_quality: IntProperty(
         name="Physics quality",
-        default=5,
+        default=6,
         min=1,
         max=12,
         update=_update_physics,
@@ -1230,6 +1317,38 @@ class CUSHION_OT_create(Operator):
         return {'FINISHED'}
 
 
+class CUSHION_OT_make_collider(Operator):
+    bl_idname = "cushion.make_collider"
+    bl_label = "Set Selected as Collider"
+    bl_description = "Configure selected sofa, rug or floor objects so the cushion lands cleanly on top without sinking"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return any(
+            o.type == 'MESH' and not o.get(PROP_IS_PROXY) and MOD_EMBROIDERY not in o.modifiers
+            for o in context.selected_objects
+        )
+
+    def execute(self, context):
+        count = 0
+        for ob in context.selected_objects:
+            if ob.type != 'MESH' or ob.get(PROP_IS_PROXY) or MOD_EMBROIDERY in ob.modifiers:
+                continue
+            col_mod = next((m for m in ob.modifiers if m.type == 'COLLISION'), None)
+            if col_mod is None:
+                ob.modifiers.new("Collision", 'COLLISION')
+            if hasattr(ob, "collision") and ob.collision is not None:
+                _set_if_exists(ob.collision, "use", True)
+                _set_if_exists(ob.collision, "thickness_outer", 0.006)
+                _set_if_exists(ob.collision, "thickness_inner", 0.01)
+                _set_if_exists(ob.collision, "damping", 0.15)
+                _set_if_exists(ob.collision, "cloth_friction", 35.0)
+            count += 1
+        self.report({'INFO'}, f"Collider configured on {count} surface object(s)")
+        return {'FINISHED'}
+
+
 class CUSHION_OT_bake_physics(Operator):
     bl_idname = "cushion.bake_physics"
     bl_label = "Bake Simulation"
@@ -1239,11 +1358,11 @@ class CUSHION_OT_bake_physics(Operator):
     @classmethod
     def poll(cls, context):
         _, proxy = _resolve_cushion_and_proxy(context.active_object)
-        return proxy is not None and MOD_PHYSICS in proxy.modifiers
+        return _get_cloth_mod(proxy) is not None
 
     def execute(self, context):
         _, proxy = _resolve_cushion_and_proxy(context.active_object)
-        mod_cloth = proxy.modifiers[MOD_PHYSICS]
+        mod_cloth = _get_cloth_mod(proxy)
         with context.temp_override(
             scene=context.scene,
             active_object=proxy,
@@ -1263,11 +1382,12 @@ class CUSHION_OT_clear_cache(Operator):
     @classmethod
     def poll(cls, context):
         _, proxy = _resolve_cushion_and_proxy(context.active_object)
-        return proxy is not None and MOD_PHYSICS in proxy.modifiers and proxy.modifiers[MOD_PHYSICS].point_cache.is_baked
+        mod_cloth = _get_cloth_mod(proxy)
+        return mod_cloth is not None and mod_cloth.point_cache.is_baked
 
     def execute(self, context):
         _, proxy = _resolve_cushion_and_proxy(context.active_object)
-        mod_cloth = proxy.modifiers[MOD_PHYSICS]
+        mod_cloth = _get_cloth_mod(proxy)
         with context.temp_override(
             scene=context.scene,
             active_object=proxy,
@@ -1289,7 +1409,7 @@ class CUSHION_OT_freeze_pose(Operator):
         ob, proxy = _resolve_cushion_and_proxy(context.active_object)
         if ob is None:
             return False
-        return MOD_DEFORM in ob.modifiers or MOD_PHYSICS in ob.modifiers or proxy is not None
+        return MOD_DEFORM in ob.modifiers or _get_cloth_mod(ob) is not None or proxy is not None
 
     def execute(self, context):
         ob, proxy = _resolve_cushion_and_proxy(context.active_object)
@@ -1303,7 +1423,8 @@ class CUSHION_OT_freeze_pose(Operator):
                 if context.mode != 'OBJECT':
                     bpy.ops.object.mode_set(mode='OBJECT')
                 bpy.ops.object.modifier_apply(modifier=MOD_DEFORM)
-        elif MOD_PHYSICS in ob.modifiers:
+        elif _get_cloth_mod(ob) is not None:
+            cloth_name = _get_cloth_mod(ob).name
             with context.temp_override(
                 object=ob,
                 active_object=ob,
@@ -1312,7 +1433,7 @@ class CUSHION_OT_freeze_pose(Operator):
             ):
                 if context.mode != 'OBJECT':
                     bpy.ops.object.mode_set(mode='OBJECT')
-                bpy.ops.object.modifier_apply(modifier=MOD_PHYSICS)
+                bpy.ops.object.modifier_apply(modifier=cloth_name)
         _remove_proxy(proxy)
         ob.select_set(True)
         context.view_layer.objects.active = ob
@@ -1378,15 +1499,18 @@ class CUSHION_PT_panel(Panel):
 
         self.layout.prop(settings, "use_physics")
         if settings.use_physics:
+            self.layout.prop(settings, "physics_preset")
             col_phys = self.layout.column(align=True)
             col_phys.prop(settings, "plumpness")
             col_phys.prop(settings, "physics_quality")
 
+            self.layout.operator("cushion.make_collider", icon='MOD_PHYSICS')
+
             ob, proxy = _resolve_cushion_and_proxy(context.active_object)
-            if ob is not None and proxy is not None and MOD_PHYSICS in proxy.modifiers:
+            if ob is not None and _get_cloth_mod(proxy) is not None:
                 row_bake = self.layout.row(align=True)
                 row_bake.operator("cushion.bake_physics", icon='REC')
-                if proxy.modifiers[MOD_PHYSICS].point_cache.is_baked:
+                if _get_cloth_mod(proxy).point_cache.is_baked:
                     row_bake.operator("cushion.clear_cache", text="", icon='TRASH')
                 self.layout.operator("cushion.freeze_pose", icon='FREEZE')
 
@@ -1408,6 +1532,7 @@ class CUSHION_PT_panel(Panel):
 CLASSES = (
     CushionSettings,
     CUSHION_OT_create,
+    CUSHION_OT_make_collider,
     CUSHION_OT_bake_physics,
     CUSHION_OT_clear_cache,
     CUSHION_OT_freeze_pose,

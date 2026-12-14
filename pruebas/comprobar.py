@@ -133,6 +133,16 @@ def check():
     # One cross per opaque pixel (fully opaque pattern -> W·H).
     assert len(_instances(ob)) == w * h, (len(_instances(ob)), w * h)
 
+    # The wool radius must scale the swept tube (Curve to Mesh "Scale" in Blender 5.3).
+    # Without it every stitch is a full cell wide and the wool type changes nothing.
+    extent = 0.0
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    for inst in depsgraph.object_instances:
+        if inst.is_instance and inst.parent.original == ob:
+            for v in inst.object.data.vertices:
+                extent = max(extent, abs(v.co.x), abs(v.co.y))
+    assert 0.45 < extent < 0.90, f"wool radius not applied to the stitch (extent {extent:.3f})"
+
     print("OK")
 
 
