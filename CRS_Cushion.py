@@ -448,7 +448,7 @@ def _thread_nodes(tree):
     tree.links.new(bump_tex.outputs["Normal"], bsdf.inputs["Normal"])
 
 
-def _leg(tree, start, end, peak, sink, radius_socket, width_factor=1.0):
+def _leg(tree, start, end, peak, sink, radius_socket, width_factor=1.0, resample_count=11, profile_resolution=12):
     """Padded wool leg: it narrows as it enters the holes and widens at the center."""
     line = tree.nodes.new("GeometryNodeCurvePrimitiveLine")
     line.inputs["Start"].default_value = start
@@ -456,7 +456,7 @@ def _leg(tree, start, end, peak, sink, radius_socket, width_factor=1.0):
 
     resample = tree.nodes.new("GeometryNodeResampleCurve")
     resample.inputs["Mode"].default_value = 'Count'
-    resample.inputs["Count"].default_value = 11
+    resample.inputs["Count"].default_value = resample_count
     tree.links.new(line.outputs["Curve"], resample.inputs["Curve"])
 
     t = tree.nodes.new("GeometryNodeSplineParameter").outputs["Factor"]
@@ -475,7 +475,7 @@ def _leg(tree, start, end, peak, sink, radius_socket, width_factor=1.0):
     tree.links.new(final_radius, set_radius.inputs["Radius"])
 
     profile = tree.nodes.new("GeometryNodeCurvePrimitiveCircle")
-    profile.inputs["Resolution"].default_value = 12
+    profile.inputs["Resolution"].default_value = profile_resolution
     profile.inputs["Radius"].default_value = 1.0
 
     tube = tree.nodes.new("GeometryNodeCurveToMesh")
@@ -495,11 +495,18 @@ def _leg(tree, start, end, peak, sink, radius_socket, width_factor=1.0):
     return displace.outputs[0]
 
 
-def _cross(tree, mat, radius_socket):
-    """Dense stitch that covers the whole cell and finishes cleanly at the edge seam."""
+def _cross(tree, mat, radius_socket, low=False):
+    """Dense stitch that covers the whole cell and finishes cleanly at the edge seam.
+
+    `low` builds a light version (few segments) used only for viewport display.
+    """
+    resample_count = 3 if low else 11
+    profile_resolution = 4 if low else 12
     union = tree.nodes.new("GeometryNodeJoinGeometry")
-    tree.links.new(_leg(tree, (-0.54, 0.54, 0.0), (0.54, -0.54, 0.0), 0.06, 0.16, radius_socket, 1.15), union.inputs[0])
-    tree.links.new(_leg(tree, (-0.54, -0.54, 0.0), (0.54, 0.54, 0.0), 0.22, 0.34, radius_socket, 1.05), union.inputs[0])
+    tree.links.new(_leg(tree, (-0.54, 0.54, 0.0), (0.54, -0.54, 0.0), 0.06, 0.16, radius_socket, 1.15,
+                        resample_count, profile_resolution), union.inputs[0])
+    tree.links.new(_leg(tree, (-0.54, -0.54, 0.0), (0.54, 0.54, 0.0), 0.22, 0.34, radius_socket, 1.05,
+                        resample_count, profile_resolution), union.inputs[0])
 
     smooth = tree.nodes.new("GeometryNodeSetShadeSmooth")
     smooth.domain = 'FACE'
@@ -781,10 +788,16 @@ def get_embroidery_group():
     scale_factor = _m(ng, 'MULTIPLY', _random(ng, 0.98, 1.07, _m(ng, 'ADD', e["Seed"], 1.0)), border_factor)
     scale = _vm(ng, 'SCALE', cell_attr, scale=scale_factor)
 
+    # Viewport LOD: a light cross in the viewport, the full one only for the final render.
+    is_viewport = n.new("GeometryNodeIsViewport").outputs["Is Viewport"]
+    cross_full = _cross(ng, mats["thread"], e["Thread Radius"], low=False)
+    cross_low = _cross(ng, mats["thread"], e["Thread Radius"], low=True)
+    cross_geometry = _switch(ng, is_viewport, cross_full, cross_low, kind='GEOMETRY')
+
     stitches = n.new("GeometryNodeInstanceOnPoints")
     l.new(points_color, stitches.inputs["Points"])
     l.new(selection, stitches.inputs["Selection"])
-    l.new(_cross(ng, mats["thread"], e["Thread Radius"]), stitches.inputs["Instance"])
+    l.new(cross_geometry, stitches.inputs["Instance"])
     l.new(rotate.outputs[0], stitches.inputs["Rotation"])
     l.new(scale, stitches.inputs["Scale"])
 
